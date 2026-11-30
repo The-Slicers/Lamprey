@@ -5,6 +5,7 @@ use Libraries.Fabrication.Geometry.Bead
 use Libraries.Fabrication.Geometry.InwardDistributed
 use Libraries.Fabrication.Geometry.ShellScheme
 use Libraries.Fabrication.Geometry.WideningScheme
+use Libraries.Data.Containers.NumberBuffer
 
 class InwardDistributedTests
     integer passed = 0
@@ -221,19 +222,19 @@ class InwardDistributedTests
     // feature size, 0.1.
     action TestNonlinearDiameters()
         InwardDistributed inward
-        Array<number> none = inward:NonlinearDiameters()
+        NumberBuffer none = inward:NonlinearDiameters()
         Check(none:GetSize() = 0, "inward distributed has no non-linear diameters")
 
         ShellScheme shell
         shell:SetBase(inward)
         shell:maxBeads = 4
-        Array<number> shellDiameters = shell:NonlinearDiameters()
+        NumberBuffer shellDiameters = shell:NonlinearDiameters()
         Check(shellDiameters:GetSize() = 3 and Near(shellDiameters:Get(0), 1.6) and Near(shellDiameters:Get(1), 1.8)
               and Near(shellDiameters:Get(2), 2.0), "the shell's non-linear diameters are 1.6, 1.8 and 2.0")
 
         WideningScheme widen
         widen:SetBase(shell)
-        Array<number> all = widen:NonlinearDiameters()
+        NumberBuffer all = widen:NonlinearDiameters()
         Check(all:GetSize() = 4 and Near(all:Get(3), 0.1), "widening adds its minimum feature size to the shell's")
     end
 end

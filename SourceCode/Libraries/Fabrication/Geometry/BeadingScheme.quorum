@@ -2,6 +2,7 @@ package Libraries.Fabrication.Geometry
 
 use Libraries.Containers.Array
 use Libraries.Fabrication.Geometry.Bead
+use Libraries.Data.Containers.NumberBuffer
 
 // general beading scheme for later beadings schemes
 class BeadingScheme
@@ -32,8 +33,8 @@ class BeadingScheme
 
     // Diameters where the beading changes non-linearly (skeleton needs a node here)
     // unused for plain scheme
-    action NonlinearDiameters returns Array<number>
-        Array<number> none
+    action NonlinearDiameters returns NumberBuffer
+        NumberBuffer none
         return none
     end
 end

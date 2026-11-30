@@ -3,6 +3,7 @@ package Libraries.Fabrication.Geometry
 use Libraries.Containers.Array
 use Libraries.Fabrication.Geometry.BeadingScheme
 use Libraries.Fabrication.Geometry.Bead
+use Libraries.Data.Containers.NumberBuffer
 
 // widening meta-scheme around a base scheme 
 // prevents thin features from disappearing and widens beads that are too thin to print reliably
@@ -62,8 +63,8 @@ class WideningScheme is BeadingScheme
     end
 
     // adding a skeleton node were bead width change
-    action NonlinearDiameters returns Array<number>
-        Array<number> diameters = base:NonlinearDiameters()
+    action NonlinearDiameters returns NumberBuffer
+        NumberBuffer diameters = base:NonlinearDiameters()
         if minFeatureSize > 0.0
             diameters:Add(minFeatureSize)
         end

@@ -7,29 +7,31 @@ use Libraries.Fabrication.Geometry.SkeletalTrapezoidation
 use Libraries.Fabrication.Geometry.BeadTransitions
 use Libraries.Fabrication.Geometry.BeadingScheme
 use Libraries.Fabrication.Geometry.Bead
+use Libraries.Data.Containers.IntegerBuffer
+use Libraries.Data.Containers.NumberBuffer
 
 class BeadPlacement
     // storing the final stuff
     public Array<Bead> beads
-    public Array<integer> beadStart
-    public Array<integer> beadsAt
-    public Array<integer> placed    // if node has no beading, is 0
+    public IntegerBuffer beadStart
+    public IntegerBuffer beadsAt
+    public IntegerBuffer placed    // if node has no beading, is 0
     public boolean valid = true
 
     // array for processing
     Array<Array<Bead>> nodeBeads
-    Array<boolean> has              
-    Array<number> toBottom          // if bead came from below, how far up it went
-    Array<number> fromTop           // if bead went down, how far it went
-    Array<boolean> upOnly           // beading came only from below
+    IntegerBuffer has              
+    NumberBuffer toBottom          // if bead came from below, how far up it went
+    NumberBuffer fromTop           // if bead went down, how far it went
+    IntegerBuffer upOnly           // beading came only from below
 
     // skeleton edges (undirected)
     // where the beads travel along
-    Array<integer> slotLow
-    Array<integer> slotHigh
-    Array<number> slotLength
-    Array<number> slotTop
-    Array<integer> slotMarked
+    IntegerBuffer slotLow
+    IntegerBuffer slotHigh
+    NumberBuffer slotLength
+    NumberBuffer slotTop
+    IntegerBuffer slotMarked
 
     GeometryUtilities util
     Math math
@@ -57,7 +59,7 @@ class BeadPlacement
         toBottom:Empty()
         fromTop:Empty()
         upOnly:Empty()
-        Array<boolean> source
+        IntegerBuffer source
 
         // go through nodes
         integer v = 0
@@ -71,16 +73,16 @@ class BeadPlacement
             
             // marked nodes compute their own beading + become sources
             boolean own = marked and bt:beadAt:Get(v) >= 0.0
-            source:Add(own)
+            source:Add(Flag(own))
             Array<Bead> list
             if own
                 list = BeadsForCount(scheme, bt:beadAt:Get(v), bt:beadRadius:Get(v))
             end
             nodeBeads:Add(list)     // store the beading
-            has:Add(own)
+            has:Add(Flag(own))
             toBottom:Add(0.0)
             fromTop:Add(0.0)
-            upOnly:Add(false)
+            upOnly:Add(0)
             v = v + 1
         end
 
@@ -131,13 +133,13 @@ class BeadPlacement
         end
 
         // sorting kept edges (slopes) by their larger radius (lower rads top rads first)
-        Array<integer> slots
+        IntegerBuffer slots
         integer s = 0
         repeat while s < slotLow:GetSize()
             slots:Add(s)
             s = s + 1
         end
-        Array<integer> order = SortByKey(slots)
+        IntegerBuffer order = SortByKey(slots)
 
         // upward beading propagation (beading goes up edge/slope)
         // go through sorted unmarked edges (smallest -> largest rads)
@@ -148,10 +150,10 @@ class BeadPlacement
             integer upHigh = slotHigh:Get(su)
 
             // if higher end doesn't have beading + isn't a source but lower end has beading, beading should climb to higher end
-            if not source:Get(upHigh) and not has:Get(upHigh) and has:Get(upLow)
+            if source:Get(upHigh) = 0 and has:Get(upHigh) = 0 and has:Get(upLow) = 1
                 nodeBeads:Set(upHigh, nodeBeads:Get(upLow))
-                has:Set(upHigh, true)
-                upOnly:Set(upHigh, true)                                        // beading came from below
+                has:Set(upHigh, 1)
+                upOnly:Set(upHigh, 1)                                        // beading came from below
                 toBottom:Set(upHigh, toBottom:Get(upLow) + slotLength:Get(su))  // update distance
                 fromTop:Set(upHigh, 0.0)
             end
@@ -167,16 +169,16 @@ class BeadPlacement
             integer downHigh = slotHigh:Get(sd)
 
             // if low end doesn't have beading + isn't a source but higher end has beading (beading did NOT come from below), beading should climb to lower end
-            if slotMarked:Get(sd) = 0 and not source:Get(downLow) and has:Get(downHigh) and not upOnly:Get(downHigh)
+            if slotMarked:Get(sd) = 0 and source:Get(downLow) = 0 and has:Get(downHigh) = 1 and upOnly:Get(downHigh) = 0
                 number length = slotLength:Get(sd)
                 Array<Bead> top = nodeBeads:Get(downHigh)
 
                 // skeleton branch goes to a corner
                 // no beading yet, node takes beading from above
-                if not has:Get(downLow)
+                if has:Get(downLow) = 0
                     nodeBeads:Set(downLow, top)
-                    upOnly:Set(downLow, false)
-                    has:Set(downLow, true)
+                    upOnly:Set(downLow, 0)
+                    has:Set(downLow, 1)
                     fromTop:Set(downLow, fromTop:Get(downHigh) + length)
                     toBottom:Set(downLow, 0.0)
 
@@ -236,7 +238,7 @@ class BeadPlacement
                         nodeBeads:Set(downLow, mixed)
                         fromTop:Set(downLow, 0.0)
                     end
-                    upOnly:Set(downLow, false)
+                    upOnly:Set(downLow, 0)
                     toBottom:Set(downLow, 0.0)
                 end
                 // node keeps the beading it got from above
@@ -248,10 +250,10 @@ class BeadPlacement
         // (this is for isolated, unmarked nodes to prevent gaps)
         v = 0
         repeat while v < n
-            if not has:Get(v) and bt:beadAt:Get(v) >= 0.0
+            if has:Get(v) = 0 and bt:beadAt:Get(v) >= 0.0
                 // computes its own beading
                 nodeBeads:Set(v, BeadsForCount(scheme, bt:beadAt:Get(v), bt:beadRadius:Get(v)))
-                has:Set(v, true)
+                has:Set(v, 1)
             end
             v = v + 1
         end
@@ -259,7 +261,7 @@ class BeadPlacement
         // flatten nodes
         v = 0
         repeat while v < n
-            if has:Get(v)
+            if has:Get(v) = 1
                 AddNode(nodeBeads:Get(v), 1)
             else
                 Array<Bead> none
@@ -270,50 +272,63 @@ class BeadPlacement
     end
 
     // merge sort to organize edges by their highest radius (orderer from lowest to highest to radii)
-    private action SortByKey(Array<integer> items) returns Array<integer>
-        // base case
-        if items:GetSize() <= 1
-            return items
-        end
-
-        // find relation to middle
-        integer mid = items:GetSize() / 2
-        Array<integer> left
-        Array<integer> right
+    // Slots with the same top keep their order (the sort is stable). Bottom-up, between two buffers, so it makes
+    // no lists while it sorts; any stable sort gives the same order as the recursive one this replaces.
+    private action SortByKey(IntegerBuffer items) returns IntegerBuffer
+        integer n = items:GetSize()
+        IntegerBuffer from
+        IntegerBuffer to
+        from:SetSize(n)
+        to:SetSize(n)
         integer i = 0
-        repeat while i < items:GetSize()
-            if i < mid
-                left:Add(items:Get(i))
-            else
-                right:Add(items:Get(i))
-            end
+        repeat while i < n
+            from:Set(i, items:Get(i))
             i = i + 1
         end
 
-        // split
-        Array<integer> a = SortByKey(left)
-        Array<integer> b = SortByKey(right)
-        Array<integer> out
+        // merge runs of width 1, 2, 4, ... from one buffer into the other
+        integer width = 1
+        repeat while width < n
+            integer lo = 0
+            repeat while lo < n
+                integer mid = lo + width
+                if mid > n
+                    mid = n
+                end
+                integer hi = lo + 2 * width
+                if hi > n
+                    hi = n
+                end
 
-        // sort
-        integer x = 0
-        integer y = 0
-        repeat while x < a:GetSize() or y < b:GetSize()
-            boolean takeLeft = false
-            if y >= b:GetSize()
-                takeLeft = true
-            elseif x < a:GetSize()
-                takeLeft = slotTop:Get(a:Get(x)) <= slotTop:Get(b:Get(y))
+                // merge [lo, mid) and [mid, hi), taking from the left on a tie
+                integer x = lo
+                integer y = mid
+                integer k = lo
+                repeat while k < hi
+                    boolean takeLeft = false
+                    if y >= hi
+                        takeLeft = true
+                    elseif x < mid
+                        takeLeft = slotTop:Get(from:Get(x)) <= slotTop:Get(from:Get(y))
+                    end
+                    if takeLeft
+                        to:Set(k, from:Get(x))
+                        x = x + 1
+                    else
+                        to:Set(k, from:Get(y))
+                        y = y + 1
+                    end
+                    k = k + 1
+                end
+                lo = hi
             end
-            if takeLeft
-                out:Add(a:Get(x))
-                x = x + 1
-            else
-                out:Add(b:Get(y))
-                y = y + 1
-            end
+
+            IntegerBuffer swap = from
+            from = to
+            to = swap
+            width = width * 2
         end
-        return out
+        return from
     end
 
     // appends a node's beading to list
@@ -391,5 +406,13 @@ class BeadPlacement
             i = i + 1
         end
         return total
+    end
+
+    // 1 for true, 0 for false: flags are kept in IntegerBuffers, not Array<boolean>, which boxes every value
+    private action Flag(boolean value) returns integer
+        if value
+            return 1
+        end
+        return 0
     end
 end

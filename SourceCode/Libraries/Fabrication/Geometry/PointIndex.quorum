@@ -1,5 +1,6 @@
 package Libraries.Fabrication.Geometry
 
+use Libraries.Compute.Math
 use Libraries.Data.Containers.NumberBuffer
 use Libraries.Data.Containers.IntegerBuffer
 
@@ -41,6 +42,7 @@ class PointIndex
     IntegerBuffer bucketOf          // per point: its bucket
     IntegerBuffer heads             // per bucket: its first point + 1 (0 = empty bucket)
     integer bucketCount = 61        // always a prime: see BucketOf
+    Math math
 
     on create
         heads:SetSize(61)
@@ -199,8 +201,8 @@ class PointIndex
     // number times 1024 fell on a multiple of 1024: about 500 comparisons
     // per lookup instead of under 1.
     private action BucketOf(number x, number y) returns integer
-        integer ix = cast(integer, x * 1024.0) mod bucketCount
-        integer iy = cast(integer, y * 1024.0) mod bucketCount
+        integer ix = Reduced(x)
+        integer iy = Reduced(y)
         // |ix| and |iy| are below bucketCount (at most 2097143), so
         // ix * 1009 + iy stays inside 32-bit integers
         integer h = (ix * 1009 + iy) mod bucketCount
@@ -208,6 +210,26 @@ class PointIndex
             h = h + bucketCount
         end
         return h
+    end
+
+    // v * 1024, as a whole number below bucketCount in size. Inside the range
+    // of a 32-bit integer this is the plain cast. Past it the cast would stop
+    // at the largest integer, so every bigger value (node numbers past about
+    // 2.1 million, which PolygonOperations' node pairs reach on a large
+    // layer) would share one bucket and each lookup would compare against
+    // all of them; such values are brought into range first.
+    private action Reduced(number v) returns integer
+        number scaled = v * 1024.0
+        if scaled < 2147483647.0 and scaled > -2147483648.0
+            return cast(integer, scaled) mod bucketCount
+        end
+        number size = cast(number, bucketCount)
+        number rest = scaled - math:Floor(scaled / size) * size
+        if not (rest >= 0 and rest < size)
+            // infinite or not a number: any fixed bucket keeps equal values together
+            return 0
+        end
+        return cast(integer, rest) mod bucketCount
     end
 
     // Primes near successive powers of 4. Past the last one the table stops

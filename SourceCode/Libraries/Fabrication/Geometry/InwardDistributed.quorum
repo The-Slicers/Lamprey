@@ -4,6 +4,7 @@ use Libraries.Containers.Array
 use Libraries.Fabrication.Geometry.BeadingScheme
 use Libraries.Fabrication.Geometry.Bead
 use Libraries.Fabrication.Geometry.GeometryUtilities
+use Libraries.Data.Containers.NumberBuffer
 
 // this is the inward distributed beading scheme
 
@@ -35,7 +36,7 @@ class InwardDistributed is BeadingScheme
 
         // bead closest to center changes the most, outerbeads stay close to nozzle width (w*)
         // weights: 1 - (distance from centre / N)^2, clamped at zero; table 1f
-        Array<number> weights
+        NumberBuffer weights
         number total = 0.0
         integer i = 0
         repeat while i < n

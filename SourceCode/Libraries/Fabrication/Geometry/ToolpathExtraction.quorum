@@ -1,11 +1,11 @@
 package Libraries.Fabrication.Geometry
 
 use Libraries.Containers.Array
-use Libraries.Containers.HashTable
 use Libraries.Fabrication.Geometry.SkeletalTrapezoidation
 use Libraries.Fabrication.Geometry.Bead
 use Libraries.Fabrication.Geometry.BeadPlacement
 use Libraries.Data.Containers.IntegerBuffer
+use Libraries.Data.Containers.NumberBuffer
 
 // turns the placed beads into lines
 class ToolpathExtraction
@@ -13,39 +13,56 @@ class ToolpathExtraction
     number tolerance = 0.000000001
 
     // sites
-    public Array<number> siteX
-    public Array<number> siteY
-    public Array<number> siteWidth
-    public Array<integer> siteIndex
-    public Array<integer> siteEdge
-    public Array<integer> siteRib
-    public Array<integer> siteCorner        // the node of a site added at a convex corner (see JoinCorners), else -1
+    public NumberBuffer siteX
+    public NumberBuffer siteY
+    public NumberBuffer siteWidth
+    public IntegerBuffer siteIndex
+    public IntegerBuffer siteEdge
+    public IntegerBuffer siteRib
+    public IntegerBuffer siteCorner        // the node of a site added at a convex corner (see JoinCorners), else -1
 
     // chords
-    public Array<integer> segStart
-    public Array<integer> segEnd
-    public Array<integer> segIndex
-    public Array<boolean> segOdd
+    public IntegerBuffer segStart
+    public IntegerBuffer segEnd
+    public IntegerBuffer segIndex
+    public IntegerBuffer segOdd             // 1 for a chord along its edge (a centre bead), else 0
 
     // polylines
-    public Array<integer> polyStart
-    public Array<integer> polySites
-    public Array<integer> polyIndex
+    public IntegerBuffer polyStart
+    public IntegerBuffer polySites
+    public IntegerBuffer polyIndex
 
     // dots (beads that are single points)
-    public Array<number> dotX
-    public Array<number> dotY
-    public Array<number> dotWidth
-    public Array<number> dotRadius          // the node's radius (dot can't be over this)
-    public Array<integer> dotIndex
+    public NumberBuffer dotX
+    public NumberBuffer dotY
+    public NumberBuffer dotWidth
+    public NumberBuffer dotRadius          // the node's radius (dot can't be over this)
+    public IntegerBuffer dotIndex
 
-    Array<IntegerBuffer> siteSegs           // chord that ends at this site
-    HashTable<text, integer> siteAt         // rib or edge
-    Array<integer> ribCanon
-    HashTable<text, integer> ribAt
+    // the chords ending at each site, in the order they were attached: a list per site, chained through
+    // linkSeg / linkNext (entry + 1, 0 at the end), from siteHead to siteTail (entry + 1, 0 for none)
+    IntegerBuffer siteDegree
+    IntegerBuffer siteHead
+    IntegerBuffer siteTail
+    IntegerBuffer linkSeg
+    IntegerBuffer linkNext
+    IntegerBuffer ribCanon
+
+    // the sites of each rib and each edge, by bead: rib r's site for bead k is ribSites[ribSiteStart[r] + k]
+    // (-1 when bead k does not cross it), for k below ribSiteStart[r + 1] - ribSiteStart[r]; edges the same way
+    IntegerBuffer ribSiteStart
+    IntegerBuffer ribSites
+    IntegerBuffer edgeSiteStart
+    IntegerBuffer edgeSites
+
+    // the ribs of each node, in ascending order: node v's ribs are nodeRibs[nodeRibStart[v]] up to
+    // nodeRibs[nodeRibStart[v + 1]]
+    IntegerBuffer nodeRibStart
+    IntegerBuffer nodeRibs
+    IntegerBuffer nodeRibFill
 
     // marked: 1 for each central edge (from BeadTransitions)
-    action Build(SkeletalTrapezoidation st, BeadPlacement bp, Array<integer> marked)
+    action Build(SkeletalTrapezoidation st, BeadPlacement bp, IntegerBuffer marked)
         // reset
         siteX:Empty()
         siteY:Empty()
@@ -54,7 +71,11 @@ class ToolpathExtraction
         siteEdge:Empty()
         siteRib:Empty()
         siteCorner:Empty()
-        siteSegs:Empty()
+        siteDegree:Empty()
+        siteHead:Empty()
+        siteTail:Empty()
+        linkSeg:Empty()
+        linkNext:Empty()
         segStart:Empty()
         segEnd:Empty()
         segIndex:Empty()
@@ -68,8 +89,10 @@ class ToolpathExtraction
         dotWidth:Empty()
         dotRadius:Empty()
         dotIndex:Empty()
-        HashTable<text, integer> sites
-        siteAt = sites
+        ribSiteStart:Empty()
+        ribSites:Empty()
+        edgeSiteStart:Empty()
+        edgeSites:Empty()
 
         // error
         valid = bp:valid
@@ -84,27 +107,18 @@ class ToolpathExtraction
         end
 
         // ribs from the same node to the same foot count as one rib (the first one)
-        HashTable<text, integer> ribs
-        ribAt = ribs
-        HashTable<text, integer> pairs
+        BuildNodeRibs(st)
         integer r = 0
         repeat while r < st:ribNode:GetSize()
-            // first rib with this node and foot
-            text pair = "" + st:ribNode:Get(r) + "_" + st:ribFoot:Get(r)
-            if not pairs:HasKey(pair)
-                pairs:Add(pair, r)
-            end
-            integer canon = pairs:GetValue(pair)
-            ribCanon:Add(canon)
-
-            // look the rib up by node and support
-            ribAt:Add(RibKey(st:ribNode:Get(r), st:ribCell:Get(r), st:ribCategory:Get(r)), canon)
+            ribCanon:Add(FirstRibWithFoot(st, r))
             r = r + 1
         end
 
         // sites on ribs: one per bead, where the bead crosses the rib
         integer rr = 0
         repeat while rr < st:ribNode:GetSize()
+            ribSiteStart:Add(ribSites:GetSize())
+
             // only the first rib of each node and foot
             if ribCanon:Get(rr) = rr
                 integer rn = st:ribNode:Get(rr)
@@ -113,6 +127,14 @@ class ToolpathExtraction
 
                 // node inside the part, with beads
                 if rv > 0.0 and bp:placed:Get(rn) = 1
+                    // a slot per bead, empty until the bead is found to cross the rib
+                    integer ribFirst = ribSites:GetSize()
+                    integer rs = 0
+                    repeat while rs < bp:beadsAt:Get(rn)
+                        ribSites:Add(-1)
+                        rs = rs + 1
+                    end
+
                     // go through the node's beads
                     integer rk = 0
                     repeat while rk < bp:beadsAt:Get(rn)
@@ -133,7 +155,7 @@ class ToolpathExtraction
 
                             // add the site and remember it
                             AddSite(rx, ry, rb:width, rk, -1, rr)
-                            siteAt:Add("R" + rr + "_" + rk, siteX:GetSize() - 1)
+                            ribSites:Set(ribFirst + rk, siteX:GetSize() - 1)
                         end
                         rk = rk + 1
                     end
@@ -141,10 +163,13 @@ class ToolpathExtraction
             end
             rr = rr + 1
         end
+        ribSiteStart:Add(ribSites:GetSize())
 
         // sites on unmarked edges: one per bead of the upper node, where the bead crosses the edge
         integer e = 0
         repeat while e < st:cleanStart:GetSize()
+            edgeSiteStart:Add(edgeSites:GetSize())
+
             // only one edge of each twin pair (the lower number)
             integer twin = st:cleanOpposite:Get(e)
             boolean lower = true
@@ -168,6 +193,14 @@ class ToolpathExtraction
 
                 // upper node has beads, and the edge isn't flat
                 if bp:placed:Get(upperNode) = 1 and rTop > rBottom
+                    // a slot per bead, empty until the bead is found to cross the edge
+                    integer edgeFirst = edgeSites:GetSize()
+                    integer es = 0
+                    repeat while es < bp:beadsAt:Get(upperNode)
+                        edgeSites:Add(-1)
+                        es = es + 1
+                    end
+
                     // go through the upper node's beads
                     integer ek = 0
                     repeat while ek < bp:beadsAt:Get(upperNode)
@@ -188,7 +221,7 @@ class ToolpathExtraction
 
                             // add the site and remember it
                             AddSite(ex, ey, ebead:width, ek, e, -1)
-                            siteAt:Add("E" + e + "_" + ek, siteX:GetSize() - 1)
+                            edgeSites:Set(edgeFirst + ek, siteX:GetSize() - 1)
                         end
                         ek = ek + 1
                     end
@@ -196,6 +229,7 @@ class ToolpathExtraction
             end
             e = e + 1
         end
+        edgeSiteStart:Add(edgeSites:GetSize())
 
         // chords: every trapezoid once
         integer te = 0
@@ -215,17 +249,17 @@ class ToolpathExtraction
 
         // polylines: chain the chords
         // no chord used yet
-        Array<boolean> used
+        IntegerBuffer used
         integer g = 0
         repeat while g < segStart:GetSize()
-            used:Add(false)
+            used:Add(0)
             g = g + 1
         end
 
         // first the open lines: start from a site with only one chord (a loose end)
         integer cs = 0
         repeat while cs < segStart:GetSize()
-            if not used:Get(cs)
+            if used:Get(cs) = 0
                 if SiteDegree(segStart:Get(cs)) = 1
                     WalkRun(segStart:Get(cs), cs, used)
                 elseif SiteDegree(segEnd:Get(cs)) = 1
@@ -238,7 +272,7 @@ class ToolpathExtraction
         // then whatever is left: closed loops
         integer cl = 0
         repeat while cl < segStart:GetSize()
-            if not used:Get(cl)
+            if used:Get(cl) = 0
                 WalkRun(segStart:Get(cl), cl, used)
             end
             cl = cl + 1
@@ -247,14 +281,14 @@ class ToolpathExtraction
         // dots: a centre bead on a local maximum is a single point
         // per node: is it a local maximum, does it have an edge, is it on a marked edge
         integer n = st:xs:GetSize()
-        Array<boolean> isMax
-        Array<boolean> hasEdge
-        Array<boolean> onMarked
+        IntegerBuffer isMax
+        IntegerBuffer hasEdge
+        IntegerBuffer onMarked
         integer dv = 0
         repeat while dv < n
-            isMax:Add(true)
-            hasEdge:Add(false)
-            onMarked:Add(false)
+            isMax:Add(1)
+            hasEdge:Add(0)
+            onMarked:Add(0)
             dv = dv + 1
         end
 
@@ -265,21 +299,21 @@ class ToolpathExtraction
             integer db = st:cleanEnd:Get(de)
 
             // both ends have an edge
-            hasEdge:Set(da, true)
-            hasEdge:Set(db, true)
+            hasEdge:Set(da, 1)
+            hasEdge:Set(db, 1)
 
             // an end with a neighbour at least as high isn't a maximum
             if st:rad:Get(db) >= st:rad:Get(da)
-                isMax:Set(da, false)
+                isMax:Set(da, 0)
             end
             if st:rad:Get(da) >= st:rad:Get(db)
-                isMax:Set(db, false)
+                isMax:Set(db, 0)
             end
 
             // ends of marked edges
             if marked:Get(de) = 1
-                onMarked:Set(da, true)
-                onMarked:Set(db, true)
+                onMarked:Set(da, 1)
+                onMarked:Set(db, 1)
             end
             de = de + 1
         end
@@ -288,7 +322,7 @@ class ToolpathExtraction
         dv = 0
         repeat while dv < n
             // a local maximum, not on a marked edge, inside the part, with beads
-            if hasEdge:Get(dv) and isMax:Get(dv) and not onMarked:Get(dv) and st:rad:Get(dv) > 0.0 and bp:placed:Get(dv) = 1
+            if hasEdge:Get(dv) = 1 and isMax:Get(dv) = 1 and onMarked:Get(dv) = 0 and st:rad:Get(dv) > 0.0 and bp:placed:Get(dv) = 1
                 // an odd count has a centre bead: record it as a dot
                 integer count = bp:beadsAt:Get(dv)
                 if count mod 2 = 1
@@ -305,34 +339,127 @@ class ToolpathExtraction
         end
     end
 
-    // lookup key for a rib
-    private action RibKey(integer node, integer cell, integer category) returns text
-        integer kind = category
-        if kind = 9
-            kind = 8
+    // a rib's category for lookups: the two sides of a segment (8 and 9) count as one
+    private action RibKind(integer category) returns integer
+        if category = 9
+            return 8
         end
-        return "" + node + "_" + cell + "_" + kind
+        return category
     end
 
-    // the rib from node to (cell, category), -1 if none
-    private action RibIndex(integer node, integer cell, integer category) returns integer
-        text key = RibKey(node, cell, category)
-        if ribAt:HasKey(key)
-            return ribAt:GetValue(key)
+    // lists the ribs of each node in ascending order (nodeRibStart, nodeRibs), so a node's ribs are found
+    // without a table keyed by text
+    private action BuildNodeRibs(SkeletalTrapezoidation st)
+        integer nodes = st:xs:GetSize()
+        integer ribs = st:ribNode:GetSize()
+
+        // count the ribs at each node
+        nodeRibStart:Empty()
+        nodeRibStart:SetSize(nodes + 1)     // all 0 (Fill(0) would fill the whole capacity)
+        integer r = 0
+        repeat while r < ribs
+            integer node = st:ribNode:Get(r)
+            if node >= 0 and node < nodes
+                nodeRibStart:Set(node + 1, nodeRibStart:Get(node + 1) + 1)
+            end
+            r = r + 1
         end
-        return -1
+
+        // running totals give where each node's list starts
+        integer v = 1
+        repeat while v <= nodes
+            nodeRibStart:Set(v, nodeRibStart:Get(v) + nodeRibStart:Get(v - 1))
+            v = v + 1
+        end
+
+        // place the ribs, in ascending order within each node
+        nodeRibs:SetSize(nodeRibStart:Get(nodes))
+        nodeRibFill:SetSize(nodes)
+        v = 0
+        repeat while v < nodes
+            nodeRibFill:Set(v, nodeRibStart:Get(v))
+            v = v + 1
+        end
+        r = 0
+        repeat while r < ribs
+            integer at = st:ribNode:Get(r)
+            if at >= 0 and at < nodes
+                nodeRibs:Set(nodeRibFill:Get(at), r)
+                nodeRibFill:Set(at, nodeRibFill:Get(at) + 1)
+            end
+            r = r + 1
+        end
+    end
+
+    // the first rib with the same node and foot as rib r (r itself if there is no earlier one)
+    private action FirstRibWithFoot(SkeletalTrapezoidation st, integer r) returns integer
+        integer node = st:ribNode:Get(r)
+        integer foot = st:ribFoot:Get(r)
+        if node < 0 or node >= st:xs:GetSize()
+            // not a node of the skeleton (never listed): look through the earlier ribs
+            integer q = 0
+            repeat while q < r
+                if st:ribNode:Get(q) = node and st:ribFoot:Get(q) = foot
+                    return q
+                end
+                q = q + 1
+            end
+            return r
+        end
+        integer i = nodeRibStart:Get(node)
+        integer last = nodeRibStart:Get(node + 1)
+        repeat while i < last
+            integer candidate = nodeRibs:Get(i)
+            if st:ribFoot:Get(candidate) = foot
+                return candidate
+            end
+            i = i + 1
+        end
+        return r
+    end
+
+    // the rib from node to (cell, category), -1 if none; where several ribs match, the last one's first rib to
+    // the same foot (as the text-keyed table this replaces kept the last one added)
+    private action RibIndex(SkeletalTrapezoidation st, integer node, integer cell, integer category) returns integer
+        if node < 0 or node >= st:xs:GetSize()
+            return -1
+        end
+        integer kind = RibKind(category)
+        integer found = -1
+        integer i = nodeRibStart:Get(node)
+        integer last = nodeRibStart:Get(node + 1)
+        repeat while i < last
+            integer candidate = nodeRibs:Get(i)
+            if st:ribCell:Get(candidate) = cell and RibKind(st:ribCategory:Get(candidate)) = kind
+                found = ribCanon:Get(candidate)
+            end
+            i = i + 1
+        end
+        return found
     end
 
     // the site of bead k on a rib, -1 if is none
     private action RibSite(integer rib, integer k) returns integer
-        if rib < 0
+        if rib < 0 or rib + 1 >= ribSiteStart:GetSize() or k < 0
             return -1
         end
-        text key = "R" + rib + "_" + k
-        if siteAt:HasKey(key)
-            return siteAt:GetValue(key)
+        integer at = ribSiteStart:Get(rib) + k
+        if at >= ribSiteStart:Get(rib + 1)
+            return -1
         end
-        return -1
+        return ribSites:Get(at)
+    end
+
+    // the site of bead k on an edge, -1 if is none
+    private action EdgeSite(integer edge, integer k) returns integer
+        if edge < 0 or edge + 1 >= edgeSiteStart:GetSize() or k < 0
+            return -1
+        end
+        integer at = edgeSiteStart:Get(edge) + k
+        if at >= edgeSiteStart:Get(edge + 1)
+            return -1
+        end
+        return edgeSites:Get(at)
     end
 
     private action AddSite(number x, number y, number width, integer index, integer edge, integer rib)
@@ -343,18 +470,19 @@ class ToolpathExtraction
         siteEdge:Add(edge)
         siteRib:Add(rib)
         siteCorner:Add(-1)
-        IntegerBuffer none
-        siteSegs:Add(none)
+        siteDegree:Add(0)
+        siteHead:Add(0)
+        siteTail:Add(0)
     end
 
     // the chords of one trapezoid: edge e, on the side of (cell, category)
-    private action MakeTrapezoid(SkeletalTrapezoidation st, BeadPlacement bp, Array<integer> marked,
+    private action MakeTrapezoid(SkeletalTrapezoidation st, BeadPlacement bp, IntegerBuffer marked,
                                  integer e, integer cell, integer category)
         // the two legs: ribs from the edge's ends to this side
         integer nodeA = st:cleanStart:Get(e)
         integer nodeB = st:cleanEnd:Get(e)
-        integer legA = RibIndex(nodeA, cell, category)
-        integer legB = RibIndex(nodeB, cell, category)
+        integer legA = RibIndex(st, nodeA, cell, category)
+        integer legB = RibIndex(st, nodeB, cell, category)
 
         // the top: the edge itself (the lower number of the twin pair), none if marked
         integer top = e
@@ -380,13 +508,7 @@ class ToolpathExtraction
             integer b = RibSite(legB, k)
 
             // bead k's site on the top
-            integer c = -1
-            if top >= 0
-                text key = "E" + top + "_" + k
-                if siteAt:HasKey(key)
-                    c = siteAt:GetValue(key)
-                end
-            end
+            integer c = EdgeSite(top, k)
 
             // join two of them: both legs if we can, otherwise a leg and the top
             if a >= 0 and b >= 0
@@ -436,7 +558,7 @@ class ToolpathExtraction
         segStart:Add(a)
         segEnd:Add(b)
         segIndex:Add(index)
-        segOdd:Add(alongEdge)
+        segOdd:Add(Flag(alongEdge))
 
         // list it at both its sites
         integer g = segStart:GetSize() - 1
@@ -458,20 +580,59 @@ class ToolpathExtraction
     private action JoinCorners(SkeletalTrapezoidation st)
         integer count = siteX:GetSize()
 
-        // the loose rib sites of each node and bead
-        HashTable<text, integer> groupOf
+        // the loose rib sites of each node and bead, grouped in the order the groups are first met
+        // (a node's groups are chained: nodeGroup holds its newest group + 1, 0 for none, and groupNext the one
+        // before it + 1)
         Array<IntegerBuffer> groups
+        IntegerBuffer groupNode
+        IntegerBuffer groupBead
+        IntegerBuffer groupNext
+        IntegerBuffer nodeGroup
         integer s = 0
         repeat while s < count
             integer rib = siteRib:Get(s)
             if rib >= 0 and SiteDegree(s) = 1
-                text key = "" + st:ribNode:Get(rib) + "_" + siteIndex:Get(s)
-                if not groupOf:HasKey(key)
+                integer node = st:ribNode:Get(rib)
+                integer bead = siteIndex:Get(s)
+                if node >= nodeGroup:GetSize()
+                    nodeGroup:SetSize(node + 1)
+                end
+
+                // this node's group for this bead, if it has one
+                integer found = -1
+                if node >= 0
+                    integer gi = nodeGroup:Get(node) - 1
+                    repeat while gi >= 0 and found < 0
+                        if groupBead:Get(gi) = bead
+                            found = gi
+                        end
+                        gi = groupNext:Get(gi) - 1
+                    end
+                else
+                    // not a node of the skeleton: look through every group
+                    integer gj = 0
+                    repeat while gj < groups:GetSize() and found < 0
+                        if groupNode:Get(gj) = node and groupBead:Get(gj) = bead
+                            found = gj
+                        end
+                        gj = gj + 1
+                    end
+                end
+
+                if found < 0
                     IntegerBuffer fresh
                     groups:Add(fresh)
-                    groupOf:Add(key, groups:GetSize() - 1)
+                    found = groups:GetSize() - 1
+                    groupNode:Add(node)
+                    groupBead:Add(bead)
+                    if node >= 0
+                        groupNext:Add(nodeGroup:Get(node))
+                        nodeGroup:Set(node, found + 1)
+                    else
+                        groupNext:Add(0)
+                    end
                 end
-                IntegerBuffer group = groups:Get(groupOf:GetValue(key))
+                IntegerBuffer group = groups:Get(found)
                 group:Add(s)
             end
             s = s + 1
@@ -491,16 +652,16 @@ class ToolpathExtraction
         if n < 2
             return now
         end
-        Array<boolean> joined
-        Array<boolean> tried        // pair (i, j) at i * n + j
+        IntegerBuffer joined
+        IntegerBuffer tried        // pair (i, j) at i * n + j
         integer i = 0
         repeat while i < n
-            joined:Add(false)
+            joined:Add(0)
             i = i + 1
         end
         i = 0
         repeat while i < n * n
-            tried:Add(false)
+            tried:Add(0)
             i = i + 1
         end
 
@@ -514,7 +675,7 @@ class ToolpathExtraction
             repeat while i < n
                 integer j = i + 1
                 repeat while j < n
-                    if not joined:Get(i) and not joined:Get(j) and not tried:Get(i * n + j)
+                    if joined:Get(i) = 0 and joined:Get(j) = 0 and tried:Get(i * n + j) = 0
                         number dx = siteX:Get(group:Get(j)) - siteX:Get(group:Get(i))
                         number dy = siteY:Get(group:Get(j)) - siteY:Get(group:Get(i))
                         number d2 = dx * dx + dy * dy
@@ -532,10 +693,10 @@ class ToolpathExtraction
             if bestI < 0
                 searching = false
             else
-                tried:Set(bestI * n + bestJ, true)
+                tried:Set(bestI * n + bestJ, 1)
                 if JoinCorner(st, group:Get(bestI), group:Get(bestJ))
-                    joined:Set(bestI, true)
-                    joined:Set(bestJ, true)
+                    joined:Set(bestI, 1)
+                    joined:Set(bestJ, 1)
                 end
             end
         end
@@ -626,7 +787,7 @@ class ToolpathExtraction
         segStart:Add(a)
         segEnd:Add(b)
         segIndex:Add(index)
-        segOdd:Add(false)
+        segOdd:Add(0)
         integer g = segStart:GetSize() - 1
         Attach(a, g)
         Attach(b, g)
@@ -646,23 +807,31 @@ class ToolpathExtraction
 
     // lists a chord at a site
     private action Attach(integer site, integer seg)
-        IntegerBuffer list = siteSegs:Get(site)
-        list:Add(seg)
+        integer entry = linkSeg:GetSize()
+        linkSeg:Add(seg)
+        linkNext:Add(0)
+        integer tail = siteTail:Get(site)
+        if tail = 0
+            siteHead:Set(site, entry + 1)
+        else
+            linkNext:Set(tail - 1, entry + 1)
+        end
+        siteTail:Set(site, entry + 1)
+        siteDegree:Set(site, siteDegree:Get(site) + 1)
     end
 
     // how many chords end at a site
     private action SiteDegree(integer site) returns integer
-        IntegerBuffer list = siteSegs:Get(site)
-        return list:GetSize()
+        return siteDegree:Get(site)
     end
 
     // walks one polyline from startSite along firstSeg, chord by chord, until there is no unused chord
-    private action WalkRun(integer startSite, integer firstSeg, Array<boolean> used)
+    private action WalkRun(integer startSite, integer firstSeg, IntegerBuffer used)
         // start a new polyline
         polyStart:Add(polySites:GetSize())
         polyIndex:Add(segIndex:Get(firstSeg))
         polySites:Add(startSite)
-        used:Set(firstSeg, true)
+        used:Set(firstSeg, 1)
 
         integer seg = firstSeg
         integer site = startSite
@@ -678,26 +847,33 @@ class ToolpathExtraction
 
             // find an unused chord at this site
             // (where 3+ chords meet, a centre bead only goes on into another centre bead)
-            IntegerBuffer list = siteSegs:Get(site)
-            boolean junction = list:GetSize() > 2
-            boolean odd = segOdd:Get(seg)
+            boolean junction = siteDegree:Get(site) > 2
+            integer odd = segOdd:Get(seg)
             integer nxt = -1
-            integer i = 0
-            repeat while i < list:GetSize() and nxt < 0
-                integer cand = list:Get(i)
-                if not used:Get(cand) and (not junction or segOdd:Get(cand) = odd)
+            integer entry = siteHead:Get(site) - 1
+            repeat while entry >= 0 and nxt < 0
+                integer cand = linkSeg:Get(entry)
+                if used:Get(cand) = 0 and (not junction or segOdd:Get(cand) = odd)
                     nxt = cand
                 end
-                i = i + 1
+                entry = linkNext:Get(entry) - 1
             end
 
             // none: the polyline ends here; otherwise take that chord
             if nxt < 0
                 going = false
             else
-                used:Set(nxt, true)
+                used:Set(nxt, 1)
                 seg = nxt
             end
         end
+    end
+
+    // 1 for true, 0 for false: flags are kept in IntegerBuffers, not Array<boolean>, which boxes every value
+    private action Flag(boolean value) returns integer
+        if value
+            return 1
+        end
+        return 0
     end
 end

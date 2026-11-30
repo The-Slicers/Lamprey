@@ -14,6 +14,7 @@ use Libraries.Fabrication.Geometry.WideningScheme
 use Libraries.Fabrication.Geometry.BeadingScheme
 use Libraries.Fabrication.Geometry.InwardDistributed
 use Libraries.Fabrication.Geometry.ShellScheme
+use Libraries.Data.Containers.NumberBuffer
 
 class BeadTransitionsTests
     Math math
@@ -1401,7 +1402,7 @@ class BeadTransitionsTests
             Check(bt:beadAt:Get(rMin) >= 0.0, "wedge: the r_min node has a count")
         end
 
-        Array<number> shell
+        NumberBuffer shell
         shell:Add(0.8)
         shell:Add(0.9)
         shell:Add(1.0)

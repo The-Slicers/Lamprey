@@ -30,6 +30,12 @@ class AdaptivePathTests
         TestShortBulgeKeepsAdaptiveWalls()
         TestEndAgainstSideIsPulledBack()
         TestEndsThatMeetKeepTheirLength()
+        TestStraightBeadSimplifiesToItsEnds()
+        TestWidthRampSimplifiesToItsEnds()
+        TestWidthStepIsKept()
+        TestZigzagIsKept()
+        TestLoopKeepsCornersAndDirection()
+        TestSimplifyCanBeTurnedOff()
 
         output "AdaptivePath tests: passed " + passed + ", failed " + failed
         return failed
@@ -94,6 +100,138 @@ class AdaptivePathTests
             Check(Length(trimmed:Get(1)) > 4.999, "end to end: the second bead keeps its length")
         end
         Check(path:GetEndMeetingCount() = 2, "end to end: both meeting ends are counted")
+    end
+
+    // an open bead along x from 0 to 10 mm with points 0.1 mm apart; y wobbles by plus or minus wobble, and the
+    // width runs from startWidth to endWidth, stepping at the middle when step is true
+    private action Line(number wobble, number startWidth, number endWidth, boolean step) returns Contour
+        Contour bead
+        integer i = 0
+        repeat while i <= 100
+            number y = -wobble
+            if i mod 2 = 1
+                y = wobble
+            end
+            number width = startWidth + (endWidth - startWidth) * cast(number, i) / 100.0
+            if step
+                width = startWidth
+                if i > 50
+                    width = endWidth
+                end
+            end
+            bead:AddPoint(cast(number, i) * 0.1, y, width)
+            i = i + 1
+        end
+        bead:closed = false
+        bead:wallIndex = 1
+        return bead
+    end
+
+    // A straight bead whose points wobble 0.004 mm off the line (under the 0.01 mm allowed) keeps only its ends.
+    action TestStraightBeadSimplifiesToItsEnds
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour bead = Line(0.004, 0.4, 0.4, false)
+        Contour simple = path:Simplify(bead)
+        Check(simple:GetSize() = 2, "straight bead: only the ends are left")
+        Check(simple:HeadX() = 0.0 and simple:TailX() > 9.9999 and simple:TailX() < 10.0001, "straight bead: the ends stay where they were")
+        Check(simple:ws:GetSize() = 2, "straight bead: one width per point")
+        Check(simple:wallIndex = 1 and not simple:closed, "straight bead: keeps its wall index and stays open")
+        Check(path:GetSimplifiedCount() = 99, "straight bead: 99 points counted as dropped")
+    end
+
+    // Widths that change evenly along a straight bead are carried by its ends.
+    action TestWidthRampSimplifiesToItsEnds
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour simple = path:Simplify(Line(0.0, 0.3, 0.6, false))
+        Check(simple:GetSize() = 2, "width ramp: only the ends are left")
+        if simple:GetSize() = 2
+            Check(simple:ws:Get(0) > 0.2999 and simple:ws:Get(0) < 0.3001, "width ramp: the start keeps its width")
+            Check(simple:ws:Get(1) > 0.5999 and simple:ws:Get(1) < 0.6001, "width ramp: the end keeps its width")
+        end
+    end
+
+    // A bead that jumps from 0.4 to 0.6 mm halfway keeps the points either side of the jump.
+    action TestWidthStepIsKept
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour simple = path:Simplify(Line(0.0, 0.4, 0.6, true))
+        Check(simple:GetSize() = 4, "width step: the ends and both sides of the step are left")
+        if simple:GetSize() = 4
+            Check(simple:xs:Get(1) > 4.999 and simple:xs:Get(1) < 5.001 and simple:ws:Get(1) = 0.4,
+                  "width step: the last 0.4 mm point is kept")
+            Check(simple:xs:Get(2) > 5.099 and simple:xs:Get(2) < 5.101 and simple:ws:Get(2) = 0.6,
+                  "width step: the first 0.6 mm point is kept")
+        end
+    end
+
+    // A wobble of 0.05 mm is more than the 0.01 mm allowed, so every point stays.
+    action TestZigzagIsKept
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour bead = Line(0.05, 0.4, 0.4, false)
+        Contour simple = path:Simplify(bead)
+        Check(simple:GetSize() = bead:GetSize(), "zigzag: every point is kept")
+        Check(path:GetSimplifiedCount() = 0, "zigzag: nothing counted as dropped")
+    end
+
+    // a closed 10 mm square with points 0.5 mm apart, counter-clockwise from (0, 0)
+    private action SquareLoop returns Contour
+        Contour loop
+        integer k = 0
+        repeat while k < 20
+            loop:AddPoint(cast(number, k) * 0.5, 0.0, 0.4)
+            k = k + 1
+        end
+        k = 0
+        repeat while k < 20
+            loop:AddPoint(10.0, cast(number, k) * 0.5, 0.4)
+            k = k + 1
+        end
+        k = 0
+        repeat while k < 20
+            loop:AddPoint(10.0 - cast(number, k) * 0.5, 10.0, 0.4)
+            k = k + 1
+        end
+        k = 0
+        repeat while k < 20
+            loop:AddPoint(0.0, 10.0 - cast(number, k) * 0.5, 0.4)
+            k = k + 1
+        end
+        loop:closed = true
+        loop:wallIndex = 0
+        return loop
+    end
+
+    // A closed square loop keeps its four corners, stays closed and keeps its direction, either way round.
+    // The first point of a loop is always kept.
+    action TestLoopKeepsCornersAndDirection
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour simple = path:Simplify(SquareLoop())
+        Check(simple:GetSize() = 4, "square loop: the four corners are left")
+        Check(simple:closed, "square loop: stays closed")
+        Check(simple:SignedArea2() > 199.999 and simple:SignedArea2() < 200.001, "square loop: same area and direction")
+
+        Contour hole = SquareLoop()
+        hole:Reverse()
+        hole:isHole = true
+        Contour simpleHole = path:Simplify(hole)
+        // reversed, the loop starts at (0, 0.5), which is kept as its first point
+        Check(simpleHole:GetSize() = 5, "square hole: the four corners and the first point are left")
+        Check(simpleHole:SignedArea2() < -199.999 and simpleHole:SignedArea2() > -200.001,
+              "square hole: stays clockwise")
+        Check(simpleHole:isHole, "square hole: still marked as a hole")
+    end
+
+    // Shares of 0 keep every point.
+    action TestSimplifyCanBeTurnedOff
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetSimplifyShares(0.0, 0.0)
+        Contour bead = Line(0.0, 0.4, 0.4, false)
+        Check(path:Simplify(bead):GetSize() = bead:GetSize(), "turned off: every point is kept")
     end
 
     // a 10 mm square, counter-clockwise

@@ -4,6 +4,8 @@ use Libraries.Containers.Array
 use Libraries.Fabrication.ArgumentChecker
 use Libraries.Fabrication.Geometry.OutlineEdges
 use Libraries.Fabrication.Geometry.VoronoiJava
+use Libraries.Data.Containers.IntegerBuffer
+use Libraries.Data.Containers.NumberBuffer
 
 /*
 The VoronoiDiagram class builds the Voronoi diagram of a layer's outline, the
@@ -64,16 +66,16 @@ class VoronoiDiagram
     ArgumentChecker checker
 
     // vertices (mm)
-    public Array<number> vertX
-    public Array<number> vertY
+    public NumberBuffer vertX
+    public NumberBuffer vertY
 
     // directed edges
-    public Array<integer> cell0
-    public Array<integer> category0
-    public Array<integer> cell1
-    public Array<integer> category1
-    public Array<integer> vertex0          // vertex where edge starts
-    public Array<integer> vertex1          // vertex were edge ends
+    public IntegerBuffer cell0
+    public IntegerBuffer category0
+    public IntegerBuffer cell1
+    public IntegerBuffer category1
+    public IntegerBuffer vertex0          // vertex where edge starts
+    public IntegerBuffer vertex1          // vertex were edge ends
 
     /*
     Builds the diagram of the outline's segments, replacing any earlier one.

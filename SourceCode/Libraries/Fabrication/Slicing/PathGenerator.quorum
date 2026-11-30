@@ -79,14 +79,19 @@ class PathGenerator
     AdaptivePath arachne
     integer adaptiveFallbacks = 0          // planes where at least one island fell back to uniform walls
     integer adaptiveFallbackIslands = 0    // islands that fell back, over all planes
-    // per plane: the islands printed with uniform walls (uniformOutline[uniformStart[p] ... uniformStart[p + 1]])
-    // and the area the beads of the adaptive islands leave free (adaptiveFree[adaptiveFreeStart[p] ...])
+    // per plane: the islands printed with uniform walls (uniformOutline[uniformStart[p] ... uniformStart[p + 1]]),
+    // the islands printed with adaptive walls (adaptiveOutline[adaptiveOutlineStart[p] ...]), and where their
+    // innermost beads, wider than a line width, reach past the usual fill boundary (adaptiveWide[...], see
+    // WideBeadArea)
     Array<Contour> uniformOutline
     IntegerBuffer uniformStart
-    Array<Contour> adaptiveFree
-    IntegerBuffer adaptiveFreeStart
+    Array<Contour> adaptiveOutline
+    IntegerBuffer adaptiveOutlineStart
+    Array<Contour> adaptiveWide
+    IntegerBuffer adaptiveWideStart
     integer adaptiveClamped = 0     // adaptive bead points printed at the widest allowed width instead of wider
     integer adaptiveEndMeetings = 0 // adaptive bead ends that met another bead's end and kept their length
+    integer adaptiveSimplified = 0  // adaptive bead points dropped as not changing the path or width
 
     Array<Contour> walls
     Array<Contour> skin
@@ -686,10 +691,13 @@ class PathGenerator
         adaptiveFallbackIslands = 0
         uniformOutline:Empty()
         uniformStart:Empty()
-        adaptiveFree:Empty()
-        adaptiveFreeStart:Empty()
+        adaptiveOutline:Empty()
+        adaptiveOutlineStart:Empty()
+        adaptiveWide:Empty()
+        adaptiveWideStart:Empty()
         adaptiveClamped = 0
         adaptiveEndMeetings = 0
+        adaptiveSimplified = 0
         walls:Empty()
         skin:Empty()
         infill:Empty()
@@ -713,7 +721,8 @@ class PathGenerator
             innerStart:Add(inner:GetSize())
             gapStart:Add(gapAreas:GetSize())
             uniformStart:Add(uniformOutline:GetSize())
-            adaptiveFreeStart:Add(adaptiveFree:GetSize())
+            adaptiveOutlineStart:Add(adaptiveOutline:GetSize())
+            adaptiveWideStart:Add(adaptiveWide:GetSize())
             Array<Contour> layer = modelLayers:GetLayer(p)
             if layer:GetSize() > 0
                 // the islands that get uniform walls: all of them, unless adaptive walls are on and pass
@@ -736,15 +745,13 @@ class PathGenerator
                             walls:Add(beadWall)
                             aw = aw + 1
                         end
-                        // what the beads leave free is these islands' inner area, as
-                        // Inset(islands, wallCount widths) is for uniform walls
-                        Array<Contour> freeArea = BeadFreeArea(adaptivePart, beadWalls)
-                        integer fa = 0
-                        repeat while fa < freeArea:GetSize()
-                            inner:Add(freeArea:Get(fa))
-                            adaptiveFree:Add(freeArea:Get(fa))
-                            fa = fa + 1
-                        end
+                        // the area inside the walls, as for uniform islands: where there is room
+                        // left over the beads end wallCount widths in (see AdaptiveFillArea). FitInset,
+                        // not Inset: the inset cache goes by depth alone, and the uniform islands of
+                        // this plane ask for the same depth
+                        AddAll(inner, FitInset(adaptivePart, lineWidth * cast(number, wallCount), true))
+                        AddAll(adaptiveOutline, adaptivePart)
+                        AddAll(adaptiveWide, WideBeadArea(beadWalls))
                     end
                 end
 
@@ -790,7 +797,8 @@ class PathGenerator
         innerStart:Add(inner:GetSize())
         gapStart:Add(gapAreas:GetSize())
         uniformStart:Add(uniformOutline:GetSize())
-        adaptiveFreeStart:Add(adaptiveFree:GetSize())
+        adaptiveOutlineStart:Add(adaptiveOutline:GetSize())
+        adaptiveWideStart:Add(adaptiveWide:GetSize())
 
         // pass 2: skin and infill (needs the inner areas of neighbours)
         number sparseSpacing = lineWidth
@@ -806,7 +814,7 @@ class PathGenerator
             if layer2:GetSize() > 0 and innerArea:GetSize() > 0
                 // the fill lines' centres: on uniform islands wallCount + 0.5 - infillOverlap widths in,
                 // so a line's edge reaches infillOverlap widths into the innermost wall; on adaptive
-                // islands from the area their beads leave free (AdaptiveFillArea)
+                // islands likewise with adaptiveFillOverlap, kept clear of wide beads (AdaptiveFillArea)
                 Array<Contour> fillArea
                 Array<Contour> uniformPart2 = PlaneSlice(uniformOutline, uniformStart, p)
                 if uniformPart2:GetSize() > 0
@@ -818,9 +826,9 @@ class PathGenerator
                     end
                     AddAll(fillArea, Inset(uniformPart2, inset))
                 end
-                Array<Contour> freePart = PlaneSlice(adaptiveFree, adaptiveFreeStart, p)
-                if freePart:GetSize() > 0
-                    AddAll(fillArea, AdaptiveFillArea(freePart))
+                Array<Contour> adaptivePart2 = PlaneSlice(adaptiveOutline, adaptiveOutlineStart, p)
+                if adaptivePart2:GetSize() > 0
+                    AddAll(fillArea, AdaptiveFillArea(adaptivePart2, PlaneSlice(adaptiveWide, adaptiveWideStart, p)))
                 end
                 Array<Contour> filledGaps = GapContours(p)
                 if fillArea:GetSize() > 0 and filledGaps:GetSize() > 0
@@ -862,6 +870,7 @@ class PathGenerator
                 output "adaptive fallback planes " + adaptiveFallbacks + " of " + planeTotal + " (" + adaptiveFallbackIslands + " islands)"
                 output "adaptive bead points printed at the widest allowed width: " + adaptiveClamped
                 output "adaptive bead ends that met another bead's end (kept full length): " + adaptiveEndMeetings
+                output "adaptive bead points dropped by simplifying: " + adaptiveSimplified
             end
         end
     end
@@ -2448,6 +2457,7 @@ class PathGenerator
                     passed = passed + 1
                     adaptiveClamped = adaptiveClamped + arachne:GetClampedCount()
                     adaptiveEndMeetings = adaptiveEndMeetings + arachne:GetEndMeetingCount()
+                    adaptiveSimplified = adaptiveSimplified + arachne:GetSimplifiedCount()
                     AddAll(beadWalls, islandWalls)
                     h = 0
                     repeat while h < count
@@ -2482,84 +2492,115 @@ class PathGenerator
         return failed
     end
 
-    // The part of the adaptive islands no bead covers, the counterpart of Inset(islands, wallCount widths) on
-    // uniform islands: each bead swept at its own width (AddBeadBands), taken away from the islands. It
-    // follows the beads where they are wider or narrower than a line width, or fewer because the part is
-    // thin. Outer pieces smaller than half a line width squared (slivers between the bands and the outline)
-    // are left out; holes are kept, however small.
-    private action BeadFreeArea(Array<Contour> islands, Array<Contour> beads) returns Array<Contour>
-        ops:Clear()
-        if AddBeadBands(beads) = 0
-            return islands
+    // The fill lines' centres on adaptive islands. Where there is room for fill, the shell scheme gives the
+    // walls their preferred width once a part is 2 * wallCount + 1 widths wide, so they end wallCount widths in,
+    // as uniform walls do: the centres sit (wallCount + 0.5 - adaptiveFillOverlap) widths in, and a line's edge
+    // reaches adaptiveFillOverlap widths into the innermost bead. In a part a little narrower than that, and
+    // where BeadTransitions has flattened a bump, the innermost bead is wider and reaches deeper; WideBeadArea
+    // marks where, and the fill keeps out of it. (Narrower beads only occur where the walls fill the part and
+    // there are no fill centres anyway.)
+    private action AdaptiveFillArea(Array<Contour> islands, Array<Contour> wide) returns Array<Contour>
+        number depth = lineWidth * (cast(number, wallCount) + 0.5 - adaptiveFillOverlap)
+        Array<Contour> area = FitInset(islands, depth, false)
+        if area:GetSize() > 0 and wide:GetSize() > 0
+            area = ops:Difference(area, wide, plane)
         end
-        Array<Contour> covered = ops:Resolve(1, plane)
-        Array<Contour> uncovered = islands
-        if covered:GetSize() > 0
-            uncovered = ops:Difference(islands, covered, plane)
-        end
-        number smallest = lineWidth * lineWidth * 0.5
-        Array<Contour> kept
-        integer i = 0
-        repeat while i < uncovered:GetSize()
-            Contour piece = uncovered:Get(i)
-            if piece:GetSize() >= 3 and (piece:isHole or piece:Area() >= smallest)
-                kept:Add(piece)
-            end
-            i = i + 1
-        end
-        return kept
+        return area
     end
 
-    // Adds to ops the area the beads cover: each segment as a band as wide as the bead (its width changing
-    // along the segment as the bead's does), a disc at each open end, and a disc where a bead turns by more
-    // than about 10 degrees, closing the wedge the two bands leave on the outside of the turn. (Gentler turns
-    // leave slivers far too thin for a fill line.) Returns how many pieces were added.
-    private action AddBeadBands(Array<Contour> beads) returns integer
+    // Where fill line centres must keep out of because an innermost bead (bead index wallCount - 1) is wider
+    // than a line width: each such stretch of bead swept at half its width plus (0.5 - adaptiveFillOverlap)
+    // widths, so a fill line beside it overlaps it by adaptiveFillOverlap widths. Only the wide stretches are
+    // swept: a bead at the preferred width lies wholly outside AdaptiveFillArea's inset already. Empty when
+    // no innermost bead is wide (most layers).
+    private action WideBeadArea(Array<Contour> beads) returns Array<Contour>
+        Array<Contour> none
+        ops:Clear()
+        if AddWideBeadBands(beads) = 0
+            return none
+        end
+        return ops:Resolve(1, plane)
+    end
+
+    // Adds to ops, for each innermost bead, a band along every segment where the bead is wider than a line
+    // width (its half-width growing and shrinking along the segment as the bead's does), a disc at each end of
+    // such a stretch, and a disc where the stretch turns by more than about 10 degrees, closing the wedge the
+    // two bands leave on the outside of the turn. (Gentler turns leave slivers far too thin for a fill line.)
+    // Returns how many pieces were added.
+    private action AddWideBeadBands(Array<Contour> beads) returns integer
+        number margin = lineWidth * (0.5 - adaptiveFillOverlap)
+        number wideLimit = lineWidth * 1.000001
         integer added = 0
         integer c = 0
         repeat while c < beads:GetSize()
             Contour bead = beads:Get(c)
             integer n = bead:GetSize()
-            if n >= 2 and bead:IsAdaptive()
+            if n >= 2 and bead:IsAdaptive() and bead:wallIndex = wallCount - 1
                 integer segments = n - 1
                 if bead:closed
                     segments = n
                 end
+                // which segments are wide
+                IntegerBuffer wide
                 integer s = 0
                 repeat while s < segments
                     integer t = (s + 1) mod n
-                    number ax = bead:xs:Get(s)
-                    number ay = bead:ys:Get(s)
-                    number bx = bead:xs:Get(t)
-                    number by = bead:ys:Get(t)
-                    number len = math:SquareRoot((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
-                    if len > 0.000001
-                        number nx = (ay - by) / len
-                        number ny = (bx - ax) / len
-                        number ra = bead:ws:Get(s) / 2.0
-                        number rb = bead:ws:Get(t) / 2.0
-                        bandX:Empty()
-                        bandY:Empty()
-                        bandX:Add(ax + nx * ra)
-                        bandY:Add(ay + ny * ra)
-                        bandX:Add(bx + nx * rb)
-                        bandY:Add(by + ny * rb)
-                        bandX:Add(bx - nx * rb)
-                        bandY:Add(by - ny * rb)
-                        bandX:Add(ax - nx * ra)
-                        bandY:Add(ay - ny * ra)
-                        AddCounterClockwise(bandX, bandY)
-                        added = added + 1
+                    if bead:ws:Get(s) > wideLimit or bead:ws:Get(t) > wideLimit
+                        wide:Add(1)
+                    else
+                        wide:Add(0)
+                    end
+                    s = s + 1
+                end
+
+                s = 0
+                repeat while s < segments
+                    if wide:Get(s) = 1
+                        integer t2 = (s + 1) mod n
+                        number ax = bead:xs:Get(s)
+                        number ay = bead:ys:Get(s)
+                        number bx = bead:xs:Get(t2)
+                        number by = bead:ys:Get(t2)
+                        number len = math:SquareRoot((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+                        number ra = util:Max2(bead:ws:Get(s) / 2.0 + margin, 0.0)
+                        number rb = util:Max2(bead:ws:Get(t2) / 2.0 + margin, 0.0)
+                        if len > 0.000001 and (ra > 0.000001 or rb > 0.000001)
+                            number nx = (ay - by) / len
+                            number ny = (bx - ax) / len
+                            bandX:Empty()
+                            bandY:Empty()
+                            bandX:Add(ax + nx * ra)
+                            bandY:Add(ay + ny * ra)
+                            bandX:Add(bx + nx * rb)
+                            bandY:Add(by + ny * rb)
+                            bandX:Add(bx - nx * rb)
+                            bandY:Add(by - ny * rb)
+                            bandX:Add(ax - nx * ra)
+                            bandY:Add(ay - ny * ra)
+                            AddCounterClockwise(bandX, bandY)
+                            added = added + 1
+                        end
                     end
                     s = s + 1
                 end
 
                 integer v = 0
                 repeat while v < n
+                    // the wide segments arriving at and leaving vertex v
+                    boolean wideIn = false
+                    boolean wideOut = false
+                    if v > 0
+                        wideIn = wide:Get(v - 1) = 1
+                    elseif bead:closed
+                        wideIn = wide:Get(segments - 1) = 1
+                    end
+                    if v < segments
+                        wideOut = wide:Get(v) = 1
+                    end
                     boolean needsDisc = false
-                    if not bead:closed and (v = 0 or v = n - 1)
-                        needsDisc = true
-                    else
+                    if wideIn not= wideOut
+                        needsDisc = true            // a wide stretch ends here
+                    elseif wideIn
                         integer before = (v + n - 1) mod n
                         integer after = (v + 1) mod n
                         number inX = bead:xs:Get(v) - bead:xs:Get(before)
@@ -2573,8 +2614,8 @@ class PathGenerator
                             needsDisc = true
                         end
                     end
-                    number radius = bead:ws:Get(v) / 2.0
-                    if needsDisc and radius > 0
+                    number radius = bead:ws:Get(v) / 2.0 + margin
+                    if needsDisc and radius > 0.000001
                         AddDisc(bead:xs:Get(v), bead:ys:Get(v), radius)
                         added = added + 1
                     end
@@ -2584,20 +2625,6 @@ class PathGenerator
             c = c + 1
         end
         return added
-    end
-
-    // The fill lines' centres on adaptive islands: the area the beads leave free (BeadFreeArea), shrunk by
-    // (0.5 - adaptiveFillOverlap) line widths, so a line's edge reaches adaptiveFillOverlap widths into the
-    // bead beside it, whatever that bead's width. An overlap past half a width grows the area instead; the
-    // beads are at least about 0.75 widths wide, so growing by at most half a width stays inside them.
-    private action AdaptiveFillArea(Array<Contour> free) returns Array<Contour>
-        number depth = lineWidth * (0.5 - adaptiveFillOverlap)
-        if depth > 0.000001
-            return FitInset(free, depth, false)
-        elseif depth < -0.000001
-            return ExactOutset(free, -depth)
-        end
-        return free
     end
 
     // list[start[p] ... start[p + 1]]

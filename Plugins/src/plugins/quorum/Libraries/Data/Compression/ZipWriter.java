@@ -52,7 +52,9 @@ public class ZipWriter {
         }
         try {
             zip = new ZipOutputStream(new FileOutputStream(file));
-            zip.setLevel(9);
+            // Level 6 (zlib's default): on a 46 MB G-code file level 9 took twice as
+            // long (3.0 s against 1.5 s) for a file only 1% smaller (11.76 MB against 11.87 MB).
+            zip.setLevel(6);
             archivePath = file.getPath();
         } catch (IOException e) {
             throw new RuntimeException("ZipWriter: could not create " + file.getPath() + ": " + e.getMessage(), e);

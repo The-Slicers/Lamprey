@@ -3,6 +3,7 @@ package Libraries.Fabrication.Geometry
 use Libraries.Containers.Array
 use Libraries.Fabrication.Geometry.Bead
 use Libraries.Fabrication.Geometry.BeadingScheme
+use Libraries.Data.Containers.NumberBuffer
 
 // the shell meta-scheme around a base scheme that limits how many walls a part gets
 // wider parts get nozzle width walls, narrower regions get variable-width beads
@@ -91,10 +92,10 @@ class ShellScheme is BeadingScheme
 
     // lists the widths where the shell rules change
     // skeleton needs a node at eachS
-    action NonlinearDiameters returns Array<number>
+    action NonlinearDiameters returns NumberBuffer
         number w = parent:BeadingScheme:preferredWidth
         number m = cast(number, maxBeads)
-        Array<number> diameters = base:NonlinearDiameters()
+        NumberBuffer diameters = base:NonlinearDiameters()
 
         // add skeleton node at M beads at nozzle width
         // M * w*

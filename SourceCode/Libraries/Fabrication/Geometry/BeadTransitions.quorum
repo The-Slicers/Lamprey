@@ -21,47 +21,47 @@ class BeadTransitions
     BeadingScheme active
 
     // per node: whole bead count (-1 if the node has none)
-    public Array<integer> nodeCount
+    public IntegerBuffer nodeCount
 
     // per anchor (a spot where the count changes from n to n + 1):
     // the edge it is on, how far along the edge (0 to 1), the count n, and its position
-    public Array<integer> anchorEdge
-    public Array<number> anchorT
-    public Array<integer> anchorCount
-    public Array<number> anchorX
-    public Array<number> anchorY
+    public IntegerBuffer anchorEdge
+    public NumberBuffer anchorT
+    public IntegerBuffer anchorCount
+    public NumberBuffer anchorX
+    public NumberBuffer anchorY
 
     // per anchor: where its ramp starts and ends along the edge (mm), and if the whole ramp fits on the edge
-    public Array<number> rampStart
-    public Array<number> rampEnd
-    public Array<integer> rampFits
+    public NumberBuffer rampStart
+    public NumberBuffer rampEnd
+    public IntegerBuffer rampFits
 
     // per anchor: the node at the low end (count n) and high end (count n + 1) of its ramp (-1 if none)
-    public Array<integer> rampLowNode
-    public Array<integer> rampHighNode
+    public IntegerBuffer rampLowNode
+    public IntegerBuffer rampHighNode
 
     // per anchor, saved before the edges get split: the edge's length, its two end nodes,
     // and the far node of the next marked edge past each end (-1 if none)
-    public Array<number> rampEdgeLength
-    public Array<integer> rampNodeA
-    public Array<integer> rampNodeB
-    public Array<integer> rampOuterA
-    public Array<integer> rampOuterB
+    public NumberBuffer rampEdgeLength
+    public IntegerBuffer rampNodeA
+    public IntegerBuffer rampNodeB
+    public IntegerBuffer rampOuterA
+    public IntegerBuffer rampOuterB
 
     // per node: the bead count used to make its beads (can be a fraction on a ramp) and the radius to use
-    public Array<number> beadAt
-    public Array<number> beadRadius
+    public NumberBuffer beadAt
+    public NumberBuffer beadRadius
 
     // per node: the count its beads come from, and the marked node it got it from (-1 if its own)
-    public Array<integer> propCount
-    public Array<integer> propSource
+    public IntegerBuffer propCount
+    public IntegerBuffer propSource
 
     // nodes added where the meta-schemes change (paper 4)
-    public Array<integer> extraNodes
+    public IntegerBuffer extraNodes
 
     // per edge and node after the splits: 1 if marked central
-    public Array<integer> edgeMarked
-    public Array<integer> nodeMarked
+    public IntegerBuffer edgeMarked
+    public IntegerBuffer nodeMarked
 
     public boolean splitDone = false
     public integer unresolvedRamps = 0      // ramps whose end has no node
@@ -303,7 +303,7 @@ class BeadTransitions
 
         // one "uphill" neighbour per node (-1 = none yet)
         integer np = st:xs:GetSize()
-        Array<integer> uphill
+        IntegerBuffer uphill
         integer vu = 0
         repeat while vu < np
             uphill:Add(-1)
@@ -399,7 +399,7 @@ class BeadTransitions
 
         // save each original edge's length (splitting changes the edges)
         integer originalEdges = st:cleanStart:GetSize()
-        Array<number> origLen
+        NumberBuffer origLen
         integer e = 0
         repeat while e < originalEdges
             origLen:Add(SegmentLength(st, e))
@@ -407,8 +407,8 @@ class BeadTransitions
         end
 
         // all the cuts to make: which edge, and how far along it
-        Array<integer> cutEdge
-        Array<number> cutPos
+        IntegerBuffer cutEdge
+        NumberBuffer cutPos
 
         // distance between ramp steps
         number step = st:splitLength
@@ -451,8 +451,8 @@ class BeadTransitions
         end
 
         // the radii where the meta-schemes change (their diameters, halved)
-        Array<number> radii
-        Array<number> diameters = active:NonlinearDiameters()
+        NumberBuffer radii
+        NumberBuffer diameters = active:NonlinearDiameters()
         integer di = 0
         repeat while di < diameters:GetSize()
             if diameters:Get(di) > 0.0
@@ -462,8 +462,8 @@ class BeadTransitions
         end
 
         // positions of those new nodes, so they can be found after the split
-        Array<number> extraX
-        Array<number> extraY
+        NumberBuffer extraX
+        NumberBuffer extraY
 
         // go through original edges: cut each marked edge where its radius passes one of those radii
         integer f = 0
@@ -504,7 +504,7 @@ class BeadTransitions
         integer g = 0
         repeat while g < originalEdges
             // this edge's cuts (only ones strictly inside it)
-            Array<number> cuts
+            NumberBuffer cuts
             integer c = 0
             repeat while c < cutEdge:GetSize()
                 if cutEdge:Get(c) = g
@@ -519,7 +519,7 @@ class BeadTransitions
             if cuts:GetSize() > 0
                 // remember how many edges there were, then sort the cuts nearest first
                 integer prior = st:cleanStart:GetSize()
-                cuts:Sort()
+                SortAscending(cuts)
                 number total = SegmentLength(st, g)
                 integer cur = g
                 number offset = 0.0
@@ -810,8 +810,8 @@ class BeadTransitions
 
     // records a cut pos mm along edge g
     // twins are split together, so the cut is stored on the lower-numbered edge of the pair
-    private action RecordCut(SkeletalTrapezoidation st, Array<integer> cutEdge, Array<number> cutPos,
-                             integer g, number pos, Array<number> origLen)
+    private action RecordCut(SkeletalTrapezoidation st, IntegerBuffer cutEdge, NumberBuffer cutPos,
+                             integer g, number pos, NumberBuffer origLen)
         integer twin = st:cleanOpposite:Get(g)
         // the twin has the lower number: store it there, measured from that edge's start
         if twin >= 0 and twin < g
@@ -824,8 +824,8 @@ class BeadTransitions
     end
 
     // records a cut d mm past node v, on the marked edge that continues past edge e there
-    private action RecordOuterCut(SkeletalTrapezoidation st, CenterMarking cm, Array<integer> cutEdge,
-                                  Array<number> cutPos, integer e, integer v, number d, Array<number> origLen)
+    private action RecordOuterCut(SkeletalTrapezoidation st, CenterMarking cm, IntegerBuffer cutEdge,
+                                  NumberBuffer cutPos, integer e, integer v, number d, NumberBuffer origLen)
         // the next marked edge (none: nothing to cut)
         integer g = ChainNeighbourAt(st, cm, e, v)
         if g < 0
@@ -917,7 +917,7 @@ class BeadTransitions
     end
 
     // keeps `to` as from's uphill neighbour if it is higher than the one kept so far
-    private action ConsiderUphill(SkeletalTrapezoidation st, Array<integer> uphill, integer from, integer to)
+    private action ConsiderUphill(SkeletalTrapezoidation st, IntegerBuffer uphill, integer from, integer to)
         // not higher: ignore
         if st:rad:Get(to) <= st:rad:Get(from)
             return now
@@ -1120,5 +1120,27 @@ class BeadTransitions
             return st:cleanEnd:Get(e)
         end
         return st:cleanStart:Get(e)
+    end
+
+    // sorts the numbers from smallest to largest (an insertion sort: an edge has only a few cuts)
+    private action SortAscending(NumberBuffer values)
+        integer i = 1
+        repeat while i < values:GetSize()
+            number value = values:Get(i)
+            integer j = i - 1
+            boolean moving = true
+            repeat while moving
+                if j < 0
+                    moving = false
+                elseif values:Get(j) > value
+                    values:Set(j + 1, values:Get(j))
+                    j = j - 1
+                else
+                    moving = false
+                end
+            end
+            values:Set(j + 1, value)
+            i = i + 1
+        end
     end
 end

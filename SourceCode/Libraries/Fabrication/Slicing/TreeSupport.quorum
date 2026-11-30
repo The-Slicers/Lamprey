@@ -2239,60 +2239,120 @@ class TreeSupport
             return now
         end
 
-        // Clearance from the model on this layer. Tines (still tip-sized)
-        // may come within tineXYGap of it, since they hold up its edges.
-        // Thicker branches keep xyGap away, so they don't hug thin parts all
-        // the way down and fuse to them, unless that would cut away most of
-        // the branch (one squeezed between two parts).
-        Array<Contour> model = modelLayers:GetLayer(layer)
-        Array<Contour> nearClear
-        Array<Contour> farClear
-        if model:GetSize() > 0
-            nearClear = offsetter:Offset(model, -tineXYGap)
-            farClear = offsetter:Offset(model, -xyGap)
-        end
-
-        Array<Array<Contour>> pieces
-        NumberBuffer qx
-        NumberBuffer qy
+        // each circle's radius (the base flares out on the lowest layers) and the box around all of them
+        NumberBuffer radii
+        number allMinX = 0
+        number allMinY = 0
+        number allMaxX = 0
+        number allMaxY = 0
         integer i = 0
         repeat while i < cx:GetSize()
             number r = cr:Get(i)
             if layer < baseLayers
                 r = r + baseFlare * cast(number, baseLayers - layer) / cast(number, baseLayers)
             end
+            radii:Add(r)
+            if i = 0 or cx:Get(i) - r < allMinX
+                allMinX = cx:Get(i) - r
+            end
+            if i = 0 or cy:Get(i) - r < allMinY
+                allMinY = cy:Get(i) - r
+            end
+            if i = 0 or cx:Get(i) + r > allMaxX
+                allMaxX = cx:Get(i) + r
+            end
+            if i = 0 or cy:Get(i) + r > allMaxY
+                allMaxY = cy:Get(i) + r
+            end
+            i = i + 1
+        end
+
+        // Clearance from the model on this layer. Tines (still tip-sized)
+        // may come within tineXYGap of it, since they hold up its edges.
+        // Thicker branches keep xyGap away, so they don't hug thin parts all
+        // the way down and fuse to them, unless that would cut away most of
+        // the branch (one squeezed between two parts). Only the clearance
+        // inside the circles' boxes is used, so only the model near them is
+        // offset: clipped to their box grown well past what an offset can
+        // reach (a mitred corner moves at most twice the distance), so the
+        // clip's own edges and corners stay far outside the boxes. The wider
+        // clearance is only made once a branch needs it.
+        Array<Contour> model = modelLayers:GetLayer(layer)
+        Array<Contour> nearModel
+        Array<Contour> nearClear
+        Array<Contour> farClear
+        boolean farMade = false
+        if model:GetSize() > 0
+            number margin = 4.0 * util:Max2(xyGap, tineXYGap) + 1.0
+            nearModel = ops:ClipToBox(model, allMinX - margin, allMinY - margin, allMaxX + margin, allMaxY + margin)
+            if nearModel:GetSize() > 0
+                nearClear = offsetter:Offset(nearModel, -tineXYGap)
+            end
+        end
+
+        // the layer's support: every circle, less the clearance where it reaches
+        // one, unioned in one pass (a union keeps winding 1 and up)
+        Array<Contour> loops
+        NumberBuffer qx
+        NumberBuffer qy
+        i = 0
+        repeat while i < cx:GetSize()
+            number r2 = radii:Get(i)
             qx:Empty()
             qy:Empty()
-            CirclePoints(cx:Get(i), cy:Get(i), r, qx, qy)
-            ops:Clear()
-            ops:AddPoints(qx, qy, false)
-            Array<Contour> piece = ops:Resolve(1, layer)
-            if piece:GetSize() > 0 and nearClear:GetSize() > 0
-                // Only the clearance around the circle can cut it: clipped to a
-                // box just around the circle it gives the same result from a
-                // few dozen edges instead of the whole layer's outline.
-                number boxMinX = cx:Get(i) - r - 0.01
-                number boxMinY = cy:Get(i) - r - 0.01
-                number boxMaxX = cx:Get(i) + r + 0.01
-                number boxMaxY = cy:Get(i) + r + 0.01
-                Array<Contour> nearHere = ops:ClipToBox(nearClear, boxMinX, boxMinY, boxMaxX, boxMaxY)
-                Array<Contour> nearPiece = ops:Difference(piece, nearHere, layer)
-                if cr:Get(i) > tipRadius + 0.001 and farClear:GetSize() > 0
-                    Array<Contour> farHere = ops:ClipToBox(farClear, boxMinX, boxMinY, boxMaxX, boxMaxY)
-                    Array<Contour> farPiece = ops:Difference(piece, farHere, layer)
-                    if TotalArea(farPiece) >= 0.5 * TotalArea(nearPiece)
-                        nearPiece = farPiece
+            CirclePoints(cx:Get(i), cy:Get(i), r2, qx, qy)
+            Contour circle
+            circle:Reserve(qx:GetSize(), false)
+            integer q = 0
+            repeat while q < qx:GetSize()
+                circle:AddPoint(qx:Get(q), qy:Get(q))
+                q = q + 1
+            end
+            circle:closed = true
+            circle:planeIndex = layer
+            Array<Contour> piece
+            piece:Add(circle)
+            if nearClear:GetSize() > 0
+                // only the clearance around the circle can cut it
+                number cMinX = cx:Get(i) - r2 - 0.01
+                number cMinY = cy:Get(i) - r2 - 0.01
+                number cMaxX = cx:Get(i) + r2 + 0.01
+                number cMaxY = cy:Get(i) + r2 + 0.01
+                Array<Contour> nearHere = ops:ClipToBox(nearClear, cMinX, cMinY, cMaxX, cMaxY)
+                Array<Contour> nearPiece = piece
+                if nearHere:GetSize() > 0
+                    nearPiece = ops:Difference(piece, nearHere, layer)
+                end
+                if cr:Get(i) > tipRadius + 0.001
+                    if not farMade
+                        farClear = offsetter:Offset(nearModel, -xyGap)
+                        farMade = true
+                    end
+                    if farClear:GetSize() > 0
+                        Array<Contour> farHere = ops:ClipToBox(farClear, cMinX, cMinY, cMaxX, cMaxY)
+                        if farHere:GetSize() > 0
+                            Array<Contour> farPiece = ops:Difference(piece, farHere, layer)
+                            if TotalArea(farPiece) >= 0.5 * TotalArea(nearPiece)
+                                nearPiece = farPiece
+                            end
+                        end
                     end
                 end
                 piece = nearPiece
             end
-            if piece:GetSize() > 0
-                pieces:Add(piece)
+            integer k = 0
+            repeat while k < piece:GetSize()
+                loops:Add(piece:Get(k))
+                k = k + 1
             end
             i = i + 1
         end
-        // one balanced union instead of growing the outline circle by circle
-        Array<Contour> support = UnionAll(pieces, layer)
+        Array<Contour> support
+        if loops:GetSize() > 0
+            ops:Clear()
+            ops:AddContours(loops, false)
+            support = ops:Resolve(1, layer)
+        end
         if support:GetSize() = 0
             return now
         end
@@ -2432,29 +2492,6 @@ class TreeSupport
             a = a + 1
         end
         return ops:ClipToBox(loops, minX - 0.01, minY - 0.01, maxX + 0.01, maxY + 0.01)
-    end
-
-    // unions a list of loop sets pairwise, level by level
-    private action UnionAll(Array<Array<Contour>> parts, integer layer) returns Array<Contour>
-        Array<Array<Contour>> level = parts
-        repeat while level:GetSize() > 1
-            Array<Array<Contour>> merged
-            integer i = 0
-            repeat while i < level:GetSize()
-                if i + 1 < level:GetSize()
-                    merged:Add(ops:Union(level:Get(i), level:Get(i + 1), layer))
-                else
-                    merged:Add(level:Get(i))
-                end
-                i = i + 2
-            end
-            level = merged
-        end
-        if level:GetSize() = 0
-            Array<Contour> none
-            return none
-        end
-        return level:Get(0)
     end
 
     // adds paths nearest-first from where the nozzle last stopped;

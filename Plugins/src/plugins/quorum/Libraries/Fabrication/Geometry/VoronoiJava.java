@@ -1,12 +1,7 @@
 package plugins.quorum.Libraries.Fabrication.Geometry;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Envelope;
@@ -251,14 +246,15 @@ public class VoronoiJava {
         // (-1 for a triangle that touches the frame, or is flat).
         @SuppressWarnings("unchecked")
         java.util.Collection<QuadEdge> delaunayEdges = subdivision.getEdges();
+        // (each directed edge's circumcentre is kept in its data slot, which JTS's triangulation leaves unused:
+        // null until set, so it also says whether the edge was seen)
         DoubleList cx = new DoubleList();
         DoubleList cy = new DoubleList();
-        Map<Long, List<Integer>> mergeBuckets = new HashMap<>();
-        IdentityHashMap<QuadEdge, Integer> leftCentre = new IdentityHashMap<>(delaunayEdges.size() * 4);
+        MergeGrid mergeBuckets = new MergeGrid(delaunayEdges.size());
         for (QuadEdge base : delaunayEdges) {
             for (int side = 0; side < 2; side++) {
                 QuadEdge e0 = side == 0 ? base : base.sym();
-                if (leftCentre.containsKey(e0)) {
+                if (e0.getData() != null) {
                     continue;
                 }
                 QuadEdge e1 = e0.lNext();
@@ -275,10 +271,11 @@ public class VoronoiJava {
                         }
                     }
                 }
-                leftCentre.put(e0, index);
+                Integer centre = Integer.valueOf(index);
+                e0.setData(centre);
                 if (e2.lNext() == e0) {
-                    leftCentre.put(e1, index);
-                    leftCentre.put(e2, index);
+                    e1.setData(centre);
+                    e2.setData(centre);
                 }
             }
         }
@@ -286,7 +283,7 @@ public class VoronoiJava {
         // 4. the Voronoi edge of each Delaunay edge joins the circumcentres on either side
         SegmentGrid inside = new SegmentGrid(segX0, segY0, segX1, segY1);
         byte[] nodeInside = new byte[cx.size()];     // 0 = not tested yet, 1 = inside, 2 = outside
-        Set<Long> pairs = new HashSet<>();
+        LongSet pairs = new LongSet(delaunayEdges.size());
         IntList keptFrom = new IntList();     // centre the edge starts at
         IntList keptTo = new IntList();       // centre it ends at
         IntList keptLeft = new IntList();     // cell on its left, and its category
@@ -307,8 +304,8 @@ public class VoronoiJava {
                 // the spacing, corners a few apart would otherwise give such spokes)
                 continue;
             }
-            Integer left = leftCentre.get(edge);
-            Integer right = leftCentre.get(edge.sym());
+            Integer left = (Integer) edge.getData();
+            Integer right = (Integer) edge.sym().getData();
             if (left == null || right == null || left < 0 || right < 0 || left.intValue() == right.intValue()) {
                 continue;   // unbounded, or zero length after merging
             }
@@ -411,21 +408,35 @@ public class VoronoiJava {
                 }
             }
         }
-        // each cluster's members, and the sides of the edges touching them
-        Map<Integer, IntList> members = new HashMap<>();
-        Map<Integer, Set<Long>> sides = new HashMap<>();
+        // each cluster's members (in the order the edges first reach them), by root
+        IntList[] members = new IntList[nodes];
         boolean[] usedNode = new boolean[nodes];
         for (int k = 0; k < from.size(); k++) {
-            int[] ends = {from.get(k), to.get(k)};
-            for (int v : ends) {
-                int r = root(parent, v);
+            for (int end = 0; end < 2; end++) {
+                int v = end == 0 ? from.get(k) : to.get(k);
                 if (!usedNode[v]) {
                     usedNode[v] = true;
-                    members.computeIfAbsent(r, x -> new IntList()).add(v);
+                    int r = root(parent, v);
+                    if (members[r] == null) {
+                        members[r] = new IntList();
+                    }
+                    members[r].add(v);
                 }
-                Set<Long> s = sides.computeIfAbsent(r, x -> new HashSet<>());
-                s.add(((long) left.get(k) << 8) | leftCategory.get(k));
-                s.add(((long) right.get(k) << 8) | rightCategory.get(k));
+            }
+        }
+        // the distinct sides of the edges touching each cluster of two or more nodes (only those pick a
+        // representative), as (cell << 8) | category
+        LongList[] sides = new LongList[nodes];
+        for (int k = 0; k < from.size(); k++) {
+            for (int end = 0; end < 2; end++) {
+                int r = root(parent, end == 0 ? from.get(k) : to.get(k));
+                if (members[r] != null && members[r].size() >= 2) {
+                    if (sides[r] == null) {
+                        sides[r] = new LongList();
+                    }
+                    sides[r].addIfAbsent(((long) left.get(k) << 8) | leftCategory.get(k));
+                    sides[r].addIfAbsent(((long) right.get(k) << 8) | rightCategory.get(k));
+                }
             }
         }
         // each cluster's representative: the member most nearly equidistant from the sides
@@ -433,18 +444,19 @@ public class VoronoiJava {
         for (int i = 0; i < nodes; i++) {
             representative[i] = i;
         }
-        for (Map.Entry<Integer, IntList> entry : members.entrySet()) {
-            IntList group = entry.getValue();
-            if (group.size() < 2) {
+        for (int root = 0; root < nodes; root++) {
+            IntList group = members[root];
+            if (group == null || group.size() < 2) {
                 continue;
             }
-            Set<Long> groupSides = sides.get(entry.getKey());
+            LongList groupSides = sides[root];
             int best = group.get(0);
             double bestSpread = Double.POSITIVE_INFINITY;
             for (int m = 0; m < group.size(); m++) {
                 int v = group.get(m);
                 double low = Double.POSITIVE_INFINITY, high = 0.0;
-                for (long side : groupSides) {
+                for (int g = 0; g < groupSides.size(); g++) {
+                    long side = groupSides.get(g);
                     double d = sideDistance((int) (side >> 8), (int) (side & 0xff), cx.get(v), cy.get(v));
                     low = Math.min(low, d);
                     high = Math.max(high, d);
@@ -460,7 +472,7 @@ public class VoronoiJava {
         }
         // rewrite the edges
         IntList f2 = new IntList(), t2 = new IntList(), l2 = new IntList(), lc2 = new IntList(), r2 = new IntList(), rc2 = new IntList();
-        Set<Long> seen = new HashSet<>();
+        LongSet seen = new LongSet(from.size());
         for (int k = 0; k < from.size(); k++) {
             int a = representative[from.get(k)], b = representative[to.get(k)];
             if (a == b) {
@@ -744,9 +756,9 @@ public class VoronoiJava {
     /** For each segment, the segment that ends where it starts (-1 if none). */
     private int[] previousSegments() {
         int n = segX0.size();
-        Map<PointKey, Integer> endingAt = new HashMap<>();
+        PointTable endingAt = new PointTable(n);
         for (int i = 0; i < n; i++) {
-            endingAt.put(new PointKey(segX1.get(i), segY1.get(i)), i);
+            endingAt.put(segX1.get(i), segY1.get(i), i);
         }
         int[] previous = new int[n];
         for (int i = 0; i < n; i++) {
@@ -754,35 +766,33 @@ public class VoronoiJava {
             if (before >= 0 && segX1.get(before) == segX0.get(i) && segY1.get(before) == segY0.get(i)) {
                 previous[i] = before;   // the usual case: segments of one loop, in order
             } else {
-                Integer found = endingAt.get(new PointKey(segX0.get(i), segY0.get(i)));
-                previous[i] = found == null ? -1 : found;
+                previous[i] = endingAt.get(segX0.get(i), segY0.get(i));
             }
         }
         return previous;
     }
 
-    private int mergedIndex(double x, double y, DoubleList cx, DoubleList cy, Map<Long, List<Integer>> buckets) {
+    private int mergedIndex(double x, double y, DoubleList cx, DoubleList cy, MergeGrid buckets) {
         long gx = (long) Math.floor(x / MERGE_GRID);
         long gy = (long) Math.floor(y / MERGE_GRID);
         // look in this grid cell and its neighbours, so two points either side of a cell line still merge
+        // (a bucket is all the points whose cellKey is that key, in the order added)
         for (long ix = gx - 1; ix <= gx + 1; ix++) {
             for (long iy = gy - 1; iy <= gy + 1; iy++) {
-                List<Integer> bucket = buckets.get(cellKey(ix, iy));
-                if (bucket == null) {
-                    continue;
-                }
-                for (int index : bucket) {
+                int index = buckets.first(cellKey(ix, iy));
+                while (index >= 0) {
                     double ex = cx.get(index) - x, ey = cy.get(index) - y;
                     if (ex * ex + ey * ey <= MERGE_GRID * MERGE_GRID) {
                         return index;
                     }
+                    index = buckets.next(index);
                 }
             }
         }
         int index = cx.size();
         cx.add(x);
         cy.add(y);
-        buckets.computeIfAbsent(cellKey(gx, gy), k -> new ArrayList<>()).add(index);
+        buckets.add(cellKey(gx, gy), index);
         return index;
     }
 
@@ -836,16 +846,226 @@ public class VoronoiJava {
 
     // ------------------------------------------------------------ helpers
 
-    /** An exact point, as a hash key. */
-    private static final class PointKey {
-        final double x, y;
-        PointKey(double x, double y) { this.x = x; this.y = y; }
-        @Override public boolean equals(Object o) {
-            return o instanceof PointKey && ((PointKey) o).x == x && ((PointKey) o).y == y;
+    /** Spreads a long's bits over the low ones, for an open-addressing table. */
+    private static int mix(long h) {
+        h ^= h >>> 33;
+        h *= 0xff51afd7ed558ccdL;
+        h ^= h >>> 33;
+        h *= 0xc4ceb9fe1a85ec53L;
+        h ^= h >>> 33;
+        return (int) h;
+    }
+
+    /** A power of two at least twice `count` (and at least 16): an open-addressing table's size. */
+    private static int tableSize(int count) {
+        int size = 16;
+        while (size < 2 * count && size < (1 << 30)) {
+            size <<= 1;
         }
-        @Override public int hashCode() {
+        return size;
+    }
+
+    /**
+     * Segment end points to the segment ending there, the last one added winning, as the HashMap of exact points it
+     * replaces had it: two points are one when their coordinates are equal (==) and their hashes are equal (the
+     * HashMap compared both, so 0.0 and -0.0 are one point only where their hashes happen to agree).
+     */
+    static final class PointTable {
+        private double[] xs, ys;
+        private int[] hashes, values;
+        private boolean[] used;
+        private int count = 0;
+
+        PointTable(int expected) {
+            allocate(tableSize(expected));
+        }
+
+        private void allocate(int size) {
+            xs = new double[size];
+            ys = new double[size];
+            hashes = new int[size];
+            values = new int[size];
+            used = new boolean[size];
+            count = 0;
+        }
+
+        private static int hashOf(double x, double y) {
             long h = Double.doubleToLongBits(x) * 31 + Double.doubleToLongBits(y);
             return (int) (h ^ (h >>> 32));
+        }
+
+        private int slot(double x, double y, int hash) {
+            int mask = used.length - 1;
+            int i = mix(hash) & mask;
+            while (used[i] && !(hashes[i] == hash && xs[i] == x && ys[i] == y)) {
+                i = (i + 1) & mask;
+            }
+            return i;
+        }
+
+        void put(double x, double y, int value) {
+            if (2 * (count + 1) > used.length) {
+                double[] ox = xs, oy = ys;
+                int[] oh = hashes, ov = values;
+                boolean[] ou = used;
+                allocate(used.length * 2);
+                for (int k = 0; k < ou.length; k++) {
+                    if (ou[k]) {
+                        put(ox[k], oy[k], ov[k]);
+                    }
+                }
+            }
+            int hash = hashOf(x, y);
+            int i = slot(x, y, hash);
+            if (!used[i]) {
+                used[i] = true;
+                xs[i] = x;
+                ys[i] = y;
+                hashes[i] = hash;
+                count++;
+            }
+            values[i] = value;
+        }
+
+        /** The value at (x, y), or -1. */
+        int get(double x, double y) {
+            int i = slot(x, y, hashOf(x, y));
+            return used[i] ? values[i] : -1;
+        }
+    }
+
+    /** A set of longs (open addressing). */
+    static final class LongSet {
+        private long[] keys;
+        private boolean[] used;
+        private int count = 0;
+
+        LongSet(int expected) {
+            keys = new long[tableSize(expected)];
+            used = new boolean[keys.length];
+        }
+
+        /** Adds the key; false if it was already there. */
+        boolean add(long key) {
+            if (2 * (count + 1) > keys.length) {
+                long[] old = keys;
+                boolean[] oldUsed = used;
+                keys = new long[old.length * 2];
+                used = new boolean[keys.length];
+                count = 0;
+                for (int k = 0; k < old.length; k++) {
+                    if (oldUsed[k]) {
+                        add(old[k]);
+                    }
+                }
+            }
+            int mask = keys.length - 1;
+            int i = mix(key) & mask;
+            while (used[i]) {
+                if (keys[i] == key) {
+                    return false;
+                }
+                i = (i + 1) & mask;
+            }
+            used[i] = true;
+            keys[i] = key;
+            count++;
+            return true;
+        }
+    }
+
+    /** A short list of distinct longs, in the order first added. */
+    static final class LongList {
+        private long[] items = new long[8];
+        private int size = 0;
+        void addIfAbsent(long v) {
+            for (int i = 0; i < size; i++) {
+                if (items[i] == v) {
+                    return;
+                }
+            }
+            if (size == items.length) {
+                items = java.util.Arrays.copyOf(items, size * 2);
+            }
+            items[size++] = v;
+        }
+        long get(int i) { return items[i]; }
+        int size() { return size; }
+    }
+
+    /**
+     * The circumcentres by grid key (cellKey): for each key the indices added under it, in the order added, as
+     * first(key) then next(index) until -1. Indices are added in increasing order from 0.
+     */
+    static final class MergeGrid {
+        private long[] keys;
+        private int[] heads, tails;
+        private boolean[] used;
+        private int count = 0;
+        private int[] nextIndex = new int[64];
+
+        MergeGrid(int expected) {
+            allocate(tableSize(expected));
+        }
+
+        private void allocate(int size) {
+            keys = new long[size];
+            heads = new int[size];
+            tails = new int[size];
+            used = new boolean[size];
+            count = 0;
+        }
+
+        private int slot(long key) {
+            int mask = keys.length - 1;
+            int i = mix(key) & mask;
+            while (used[i] && keys[i] != key) {
+                i = (i + 1) & mask;
+            }
+            return i;
+        }
+
+        int first(long key) {
+            int i = slot(key);
+            return used[i] ? heads[i] : -1;
+        }
+
+        int next(int index) {
+            return nextIndex[index];
+        }
+
+        void add(long key, int index) {
+            if (index >= nextIndex.length) {
+                nextIndex = java.util.Arrays.copyOf(nextIndex, Math.max(index + 1, nextIndex.length * 2));
+            }
+            nextIndex[index] = -1;
+            if (2 * (count + 1) > keys.length) {
+                long[] ok = keys;
+                int[] oh = heads, ot = tails;
+                boolean[] ou = used;
+                allocate(keys.length * 2);
+                for (int k = 0; k < ok.length; k++) {
+                    if (ou[k]) {
+                        int j = slot(ok[k]);
+                        used[j] = true;
+                        keys[j] = ok[k];
+                        heads[j] = oh[k];
+                        tails[j] = ot[k];
+                        count++;
+                    }
+                }
+            }
+            int i = slot(key);
+            if (used[i]) {
+                nextIndex[tails[i]] = index;
+                tails[i] = index;
+            } else {
+                used[i] = true;
+                keys[i] = key;
+                heads[i] = index;
+                tails[i] = index;
+                count++;
+            }
         }
     }
 

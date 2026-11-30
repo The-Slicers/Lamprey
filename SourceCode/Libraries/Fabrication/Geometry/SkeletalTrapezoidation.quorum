@@ -1,39 +1,48 @@
 package Libraries.Fabrication.Geometry
 
-use Libraries.Containers.Array
-use Libraries.Containers.HashTable
+use Libraries.Data.Containers.IntegerBuffer
 use Libraries.Compute.Math
 use Libraries.Fabrication.Geometry.GeometryUtilities
+use Libraries.Fabrication.Geometry.PointIndex
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.OutlineEdges
 use Libraries.Fabrication.Geometry.VoronoiDiagram
+use Libraries.Data.Containers.NumberBuffer
 
 class SkeletalTrapezoidation
     Math math
     GeometryUtilities util
 
     // nodes
-    public Array<number> xs
-    public Array<number> ys
-    public Array<number> rad                // is distance to the outline (-1 by default, 0 if on the outline)
-    HashTable<text, integer> pointsHash
+    public NumberBuffer xs
+    public NumberBuffer ys
+    public NumberBuffer rad                // is distance to the outline (-1 by default, 0 if on the outline)
+    PointIndex pointKeys                    // node positions, rounded to the micrometre grid (see PointKeyX)
+    IntegerBuffer keyNode                   // the node of each pointKeys id
 
     // edges (directed)
-    public Array<integer> cleanStart        // end nodes
-    public Array<integer> cleanEnd
-    public Array<integer> cleanOpposite     // twin
-    public Array<integer> cleanCell0
-    public Array<integer> cleanCell1
-    public Array<integer> cleanCategory0
-    public Array<integer> cleanCategory1
-    public Array<integer> cleanLinear       // if curved, is 0; if straight, is 1
+    public IntegerBuffer cleanStart        // end nodes
+    public IntegerBuffer cleanEnd
+    public IntegerBuffer cleanOpposite     // twin
+    public IntegerBuffer cleanCell0
+    public IntegerBuffer cleanCell1
+    public IntegerBuffer cleanCategory0
+    public IntegerBuffer cleanCategory1
+    public IntegerBuffer cleanLinear       // if curved, is 0; if straight, is 1
 
     // node supports (ribs)
-    public Array<integer> ribNode
-    public Array<integer> ribFoot           // nearest point of a cell beside it
-    public Array<integer> ribCell
-    public Array<integer> ribCategory
-    HashTable<text, integer> ribbed
+    public IntegerBuffer ribNode
+    public IntegerBuffer ribFoot           // nearest point of a cell beside it
+    public IntegerBuffer ribCell
+    public IntegerBuffer ribCategory
+
+    // the (segment, side) pairs each node has had a rib made for, so each rib is made once (CreateSupports);
+    // node v's pairs are chained from ribbedHead[v] - 1 (0 for none) through ribbedNext
+    IntegerBuffer ribbedHead
+    IntegerBuffer ribbedNode
+    IntegerBuffer ribbedNext
+    IntegerBuffer ribbedSegment
+    IntegerBuffer ribbedSide
     OutlineEdges supportEdges               // ribs point at this outline
     boolean hasSupports = false
 
@@ -83,23 +92,40 @@ class SkeletalTrapezoidation
         ribCell:Empty()
         ribCategory:Empty()
 
-        HashTable<text, integer> points
-        pointsHash = points
-
-        HashTable<text, integer> ribs
-        ribbed = ribs
+        pointKeys:Empty()
+        keyNode:Empty()
+        ribbedHead:Empty()
+        ribbedNode:Empty()
+        ribbedNext:Empty()
+        ribbedSegment:Empty()
+        ribbedSide:Empty()
         supportEdges = edges
         hasSupports = true
 
         // get nodes (the diagram's vertices), track if unique using hash table
-        xs = voronoi:vertX:CopyToArray()
-        ys = voronoi:vertY:CopyToArray()
+        // (fresh buffers, as copies, so a caller holding the previous ones keeps them unchanged)
+        NumberBuffer nodeX
+        NumberBuffer nodeY
+        nodeX:Reserve(voronoi:vertX:GetSize())
+        nodeY:Reserve(voronoi:vertY:GetSize())
+        integer q = 0
+        repeat while q < voronoi:vertX:GetSize()
+            nodeX:Add(voronoi:vertX:Get(q))
+            q = q + 1
+        end
+        q = 0
+        repeat while q < voronoi:vertY:GetSize()
+            nodeY:Add(voronoi:vertY:Get(q))
+            q = q + 1
+        end
+        xs = nodeX
+        ys = nodeY
         integer p = 0
         repeat while p < xs:GetSize()
             rad:Add(-1.0)
-            text key = PointKey(xs:Get(p), ys:Get(p))
-            if not pointsHash:HasKey(key)
-                pointsHash:Add(key, p)
+            integer id = pointKeys:IdOf(PointKeyX(xs:Get(p)), PointKeyX(ys:Get(p)))
+            if id = keyNode:GetSize()
+                keyNode:Add(p)
             end
             p = p + 1
         end
@@ -240,7 +266,7 @@ class SkeletalTrapezoidation
         // calculate each node's radius
         // radius is distance to nearest point of the outline (i.e. distance to its cells), from the node's longest edge
         // (outline feet keep the radius 0 CreateSupports gave them)
-        Array<number> longest
+        NumberBuffer longest
         integer ln = 0
         repeat while ln < xs:GetSize()
             longest:Add(-1.0)
@@ -264,7 +290,7 @@ class SkeletalTrapezoidation
 
     // gives node v its radius from edge e (of length len) if it has none yet, or if e is the longest edge seen
     // at v so far
-    private action SetRadius(OutlineEdges edges, integer v, integer e, number len, Array<number> longest)
+    private action SetRadius(OutlineEdges edges, integer v, integer e, number len, NumberBuffer longest)
         if rad:Get(v) < 0.0
             rad:Set(v, NodeRadius(edges, v, e))
             longest:Set(v, len)
@@ -283,23 +309,24 @@ class SkeletalTrapezoidation
         return (d0 + d1) / 2.0
     end
 
-    // point coordinate turned into key for hash
-    private action PointKey(number x, number y) returns text
-        return "" + util:FloorToInt(x * scale + 0.5) + "_" + util:FloorToInt(y * scale + 0.5)
+    // a coordinate as a lookup key: rounded to the nearest 1 / scale (a micrometre), so points that close are one
+    // node. The rounded whole number is divided by 1024, which is exact, so PointIndex hashes it quickly.
+    private action PointKeyX(number v) returns number
+        return cast(number, util:FloorToInt(v * scale + 0.5)) / 1024.0
     end
 
     // check if there is (x,y) point, return it if exists, make it if otherwise
     private action FindPoint(number x, number y) returns integer
-        text key = PointKey(x, y)
-        if pointsHash:HasKey(key)
-            return pointsHash:GetValue(key)
+        integer id = pointKeys:IdOf(PointKeyX(x), PointKeyX(y))
+        if id < keyNode:GetSize()
+            return keyNode:Get(id)
         end
 
         xs:Add(x)
         ys:Add(y)
         rad:Add(-1.0)
         integer index = xs:GetSize() - 1
-        pointsHash:Add(key, index)
+        keyNode:Add(index)
         return index
     end
 
@@ -388,7 +415,7 @@ class SkeletalTrapezoidation
         // radius change is significant at x = +/- d(sqrt(2)-1) (appendix A)
         // is least significant at x= 0 (parabola's apex) because radius is smallest
         number cut = param * (math:SquareRoot(2.0) - 1.0)
-        Array<number> breaks
+        NumberBuffer breaks
 
         // add edge's start
         breaks:Add(lo)  
@@ -413,7 +440,7 @@ class SkeletalTrapezoidation
         breaks:Add(hi)
 
         // continue breaking until each piece is short and close to curve
-        Array<number> frameX
+        NumberBuffer frameX
         frameX:Add(breaks:Get(0))
         integer last = breaks:GetSize() - 1
 
@@ -429,7 +456,7 @@ class SkeletalTrapezoidation
 
         // add nodes for each s, ribs for each s too
         // i.e. turn each x val in frameX into a node and collect nodes using a chain
-        Array<integer> chain
+        IntegerBuffer chain
         integer nodeCount = frameX:GetSize()
 
         integer k = 0                   // start at lowest node on an edge (an end)
@@ -495,7 +522,7 @@ class SkeletalTrapezoidation
     // recursively decides where to put extra nodes between two breakpoints on a curve
     // needs straight pieces replacing the curve to be short enough to be close to the curve
     // for long or too curved pieces, cuts in half until each work
-    private action Subdivide(boolean isParabola, number x1, number x2, Array<number> frameX)
+    private action Subdivide(boolean isParabola, number x1, number x2, NumberBuffer frameX)
         // make sure is enough to split
         number dx = x2 - x1
         if dx < 0.000001
@@ -553,11 +580,9 @@ class SkeletalTrapezoidation
         if category = 9
             sideKey = 8
         end
-        text key = "" + node + "_" + segment + "_" + sideKey
-        if ribbed:HasKey(key)
+        if Ribbed(node, segment, sideKey)
             return now
         end
-        ribbed:Add(key, 1)
 
         // (vx,vy) is the node's coords
         number vx = xs:Get(node)
@@ -649,27 +674,91 @@ class SkeletalTrapezoidation
         return mid
     end
 
+    // true if node already has a rib for (segment, side); otherwise records it and returns false
+    private action Ribbed(integer node, integer segment, integer side) returns boolean
+        if node < 0
+            // not a node (never happens for edges of the diagram): look through every pair recorded
+            integer j = 0
+            repeat while j < ribbedSegment:GetSize()
+                if ribbedNode:Get(j) = node and ribbedSegment:Get(j) = segment and ribbedSide:Get(j) = side
+                    return true
+                end
+                j = j + 1
+            end
+            ribbedNode:Add(node)
+            ribbedSegment:Add(segment)
+            ribbedSide:Add(side)
+            ribbedNext:Add(0)
+            return false
+        end
+        if node >= ribbedHead:GetSize()
+            ribbedHead:SetSize(node + 1)
+        end
+        integer i = ribbedHead:Get(node) - 1
+        repeat while i >= 0
+            if ribbedSegment:Get(i) = segment and ribbedSide:Get(i) = side
+                return true
+            end
+            i = ribbedNext:Get(i) - 1
+        end
+        ribbedNode:Add(node)
+        ribbedSegment:Add(segment)
+        ribbedSide:Add(side)
+        ribbedNext:Add(ribbedHead:Get(node))
+        ribbedHead:Set(node, ribbedSegment:GetSize())
+        return false
+    end
+
     // finds the twin of each edge and pairs them up again
     // stores twin's index is stored in cleanOpposite (no twin is indicated by storing -1)
     // edges are looked up by their ends and their two sides: two different edges can join the same two nodes
     public action RepairTwins()
-        // tracking every edge using its end points [a,b] and sides
-        HashTable<text, integer> twins
+        // the edges starting at each node, in ascending order: node v's are startEdges[startFirst[v]] up to
+        // startEdges[startFirst[v + 1]]
+        integer nodes = xs:GetSize()
+        integer edges = cleanStart:GetSize()
+        IntegerBuffer startFirst
+        IntegerBuffer startEdges
+        IntegerBuffer startFill
+        startFirst:SetSize(nodes + 1)
+        startFirst:Fill(0)
         integer j = 0
-        repeat while j < cleanStart:GetSize()
-            twins:Add(TwinKey(cleanStart:Get(j), cleanEnd:Get(j), cleanCell0:Get(j), cleanCategory0:Get(j),
-                              cleanCell1:Get(j), cleanCategory1:Get(j)), j)
+        repeat while j < edges
+            integer a = cleanStart:Get(j)
+            if a >= 0 and a < nodes
+                startFirst:Set(a + 1, startFirst:Get(a + 1) + 1)
+            end
+            j = j + 1
+        end
+        integer v = 1
+        repeat while v <= nodes
+            startFirst:Set(v, startFirst:Get(v) + startFirst:Get(v - 1))
+            v = v + 1
+        end
+        startEdges:SetSize(startFirst:Get(nodes))
+        startFill:SetSize(nodes)
+        v = 0
+        repeat while v < nodes
+            startFill:Set(v, startFirst:Get(v))
+            v = v + 1
+        end
+        j = 0
+        repeat while j < edges
+            integer from = cleanStart:Get(j)
+            if from >= 0 and from < nodes
+                startEdges:Set(startFill:Get(from), j)
+                startFill:Set(from, startFill:Get(from) + 1)
+            end
             j = j + 1
         end
 
-        // lookup reverse of edge in same hash table [b,a], sides swapped, to find twins
+        // each edge's twin runs the other way between the same nodes with its sides swapped; where several
+        // edges match, the last one is taken (as the text-keyed table this replaces kept the last one added)
         j = 0
-        repeat while j < cleanStart:GetSize()
+        repeat while j < edges
             cleanOpposite:Set(j, -1)
-            text reverseKey = TwinKey(cleanEnd:Get(j), cleanStart:Get(j), cleanCell1:Get(j), cleanCategory1:Get(j),
-                                      cleanCell0:Get(j), cleanCategory0:Get(j))
-            if twins:HasKey(reverseKey)
-                integer k = twins:GetValue(reverseKey)
+            integer k = ReverseEdge(j, startFirst, startEdges)
+            if k >= 0
                 if AreTwins(j, k)
                     cleanOpposite:Set(j, k)
                 end
@@ -678,17 +767,50 @@ class SkeletalTrapezoidation
         end
     end
 
-    // key of a directed edge for RepairTwins: its ends and its two sides
-    private action TwinKey(integer a, integer b, integer cell0, integer category0, integer cell1, integer category1) returns text
-        return "" + a + "_" + b + "_" + cell0 + "_" + category0 + "_" + cell1 + "_" + category1
+    // the last edge that runs from j's end to j's start with j's sides swapped, -1 if none
+    private action ReverseEdge(integer j, IntegerBuffer startFirst, IntegerBuffer startEdges) returns integer
+        integer from = cleanEnd:Get(j)
+        integer found = -1
+        if from >= 0 and from < xs:GetSize()
+            integer i = startFirst:Get(from)
+            integer last = startFirst:Get(from + 1)
+            repeat while i < last
+                integer k = startEdges:Get(i)
+                if Reverses(j, k)
+                    found = k
+                end
+                i = i + 1
+            end
+        else
+            // not a node: look through every edge
+            integer k2 = 0
+            repeat while k2 < cleanStart:GetSize()
+                if cleanStart:Get(k2) = from and Reverses(j, k2)
+                    found = k2
+                end
+                k2 = k2 + 1
+            end
+        end
+        return found
+    end
+
+    // true if edge k runs from j's end to j's start with j's two sides swapped
+    private action Reverses(integer j, integer k) returns boolean
+        if cleanStart:Get(k) not= cleanEnd:Get(j) or cleanEnd:Get(k) not= cleanStart:Get(j)
+            return false
+        end
+        if cleanCell0:Get(k) not= cleanCell1:Get(j) or cleanCategory0:Get(k) not= cleanCategory1:Get(j)
+            return false
+        end
+        return cleanCell1:Get(k) = cleanCell0:Get(j) and cleanCategory1:Get(k) = cleanCategory0:Get(j)
     end
 
     // returns node at coordinates or -1 if it there isn't one there
     public action NodeIndexAt(number x, number y) returns integer
-        text key = PointKey(x, y)
-        if pointsHash:HasKey(key)
-            return pointsHash:GetValue(key)
+        integer id = pointKeys:Find(PointKeyX(x), PointKeyX(y))
+        if id < 0 or id >= keyNode:GetSize()
+            return -1
         end
-        return -1
+        return keyNode:Get(id)
     end
 end

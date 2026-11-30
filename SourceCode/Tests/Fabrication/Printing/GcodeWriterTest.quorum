@@ -12,6 +12,7 @@ use Tests.LampreyTest
 use Tests.TestModels
 use Tests.TestFiles
 use Tests.GcodeReader
+use Libraries.Data.Containers.IntegerBuffer
 
 /*
 Tests Libraries.Fabrication.Printing.GcodeWriter by writing a 20 mm cube
@@ -392,7 +393,7 @@ class GcodeWriterTest is LampreyTest
         Array<text> lines = reader:GetLines()
 
         // retracts in the hop before each support loop (from its ;TYPE: line to its first printing move)
-        Array<integer> hops
+        IntegerBuffer hops
         integer loop = -1
         boolean printing = false
         integer i = 0

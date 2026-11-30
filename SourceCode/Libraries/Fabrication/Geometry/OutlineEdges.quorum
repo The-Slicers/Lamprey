@@ -2,6 +2,7 @@ package Libraries.Fabrication.Geometry
 
 use Libraries.Containers.Array
 use Libraries.Fabrication.ArgumentChecker
+use Libraries.Data.Containers.IntegerBuffer
 
 class OutlineEdges
     public number scale = 1000.0
@@ -12,12 +13,12 @@ class OutlineEdges
     ArgumentChecker checker
 
     // scaled coordinates for start of a segment (edge)
-    public Array<integer> x0
-    public Array<integer> y0
+    public IntegerBuffer x0
+    public IntegerBuffer y0
 
     // scaled coordinates for end of a segment
-    public Array<integer> x1
-    public Array<integer> y1
+    public IntegerBuffer x1
+    public IntegerBuffer y1
 
     // tracking purposefully dropped stuff
     public integer contour_drops = 0

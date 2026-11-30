@@ -215,6 +215,30 @@ class Contour
     end
 
     /*
+    Makes room for count points (and their widths, when widths is true) without adding any, so a contour whose
+    size is known is not regrown point by point. Changes nothing else.
+
+    Attribute: Parameter count How many points the contour will hold.
+    Attribute: Parameter widths True if the points will have widths (an adaptive contour).
+
+    Attribute: Example
+
+        use Libraries.Fabrication.Geometry.Contour
+
+        Contour bead
+        bead:Reserve(100, true)
+        bead:AddPoint(0, 0, 0.4)
+        output bead:GetSize()     // 1
+    */
+    action Reserve(integer count, boolean widths)
+        xs:Reserve(count)
+        ys:Reserve(count)
+        if widths
+            ws:Reserve(count)
+        end
+    end
+
+    /*
     Adds every point of another contour at the end (see AddPoint).
 
     Attribute: Parameter other The contour to append.
@@ -233,6 +257,7 @@ class Contour
         output first:GetSize()    // 4
     */
     action AppendAll(Contour other)
+        Reserve(xs:GetSize() + other:GetSize(), other:IsAdaptive())
         integer i = 0
         repeat while i < other:GetSize()
             if other:IsAdaptive()
