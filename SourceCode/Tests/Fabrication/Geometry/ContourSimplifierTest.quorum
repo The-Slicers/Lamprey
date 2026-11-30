@@ -2,8 +2,8 @@ package Tests.Fabrication.Geometry
 
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.ContourSimplifier
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /* Tests Libraries.Fabrication.Geometry.ContourSimplifier (Ramer-Douglas-Peucker). */
 class ContourSimplifierTest is LampreyTest

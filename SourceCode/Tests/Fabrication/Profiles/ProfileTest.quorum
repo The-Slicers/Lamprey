@@ -4,7 +4,7 @@ use Libraries.Containers.Array
 use Libraries.Fabrication.Profiles.Profile
 use Libraries.Fabrication.Profiles.ProfileField
 use Libraries.Fabrication.Profiles.ProfileSchema
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /* Tests Profile, ProfileField and ProfileSchema: settings, defaults, inheritance and validation. */
 class ProfileTest is LampreyTest

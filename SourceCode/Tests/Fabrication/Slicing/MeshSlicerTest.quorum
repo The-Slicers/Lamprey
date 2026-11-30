@@ -7,8 +7,8 @@ use Libraries.Language.Errors.InvalidArgumentError
 use Libraries.Fabrication.Geometry.TriangleMesh
 use Libraries.Fabrication.Slicing.MeshSlicer
 use Libraries.Fabrication.Slicing.Segment
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 use Libraries.Data.Containers.NumberBuffer
 
 /* Tests Libraries.Fabrication.Slicing.MeshSlicer on boxes whose slices are known exactly. */

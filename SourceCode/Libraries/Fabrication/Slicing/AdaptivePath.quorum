@@ -6,16 +6,16 @@ use Libraries.Data.Containers.IntegerBuffer
 use Libraries.Data.Containers.NumberBuffer
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.GeometryUtilities
-use Libraries.Fabrication.Geometry.OutlineEdges
-use Libraries.Fabrication.Geometry.VoronoiDiagram
-use Libraries.Fabrication.Geometry.SkeletalTrapezoidation
-use Libraries.Fabrication.Geometry.CenterMarking
-use Libraries.Fabrication.Geometry.BeadTransitions
-use Libraries.Fabrication.Geometry.BeadPlacement
-use Libraries.Fabrication.Geometry.InwardDistributed
-use Libraries.Fabrication.Geometry.ShellScheme
-use Libraries.Fabrication.Geometry.WideningScheme
-use Libraries.Fabrication.Geometry.ToolpathExtraction
+use Libraries.Fabrication.Geometry.Adaptive.OutlineEdges
+use Libraries.Fabrication.Geometry.Adaptive.VoronoiDiagram
+use Libraries.Fabrication.Geometry.Adaptive.SkeletalTrapezoidation
+use Libraries.Fabrication.Geometry.Adaptive.CenterMarking
+use Libraries.Fabrication.Geometry.Adaptive.BeadTransitions
+use Libraries.Fabrication.Geometry.Adaptive.BeadPlacement
+use Libraries.Fabrication.Geometry.Adaptive.InwardDistributed
+use Libraries.Fabrication.Geometry.Adaptive.ShellScheme
+use Libraries.Fabrication.Geometry.Adaptive.WideningScheme
+use Libraries.Fabrication.Geometry.Adaptive.ToolpathExtraction
 
 class AdaptivePath
     boolean valid = false

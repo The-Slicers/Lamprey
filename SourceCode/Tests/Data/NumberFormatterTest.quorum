@@ -1,7 +1,7 @@
 package Tests.Data
 
 use Libraries.Data.Formats.NumberFormatter
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /* Tests Libraries.Data.Formats.NumberFormatter: the text every G-code coordinate and JSON setting goes through. */
 class NumberFormatterTest is LampreyTest

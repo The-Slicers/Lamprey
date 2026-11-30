@@ -1,7 +1,7 @@
 package Tests.Fabrication.Geometry
 
 use Libraries.Fabrication.Geometry.PointIndex
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /* Tests Libraries.Fabrication.Geometry.PointIndex, which numbers the end points and end pairs in PolygonOperations. */
 class PointIndexTest is LampreyTest

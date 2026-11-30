@@ -1,0 +1,650 @@
+package Tests.Fabrication.Slicing
+
+use Libraries.Containers.Array
+use Libraries.Compute.Math
+use Libraries.Fabrication.Geometry.Contour
+use Libraries.Fabrication.Slicing.AdaptivePath
+use Tests.Support.LampreyTest
+
+/*
+Tests for AdaptivePath on a plain square, a thin bar and an L: walls come back,
+every wall carries one width per point, and the outer wall is index 0. Walls may
+be closed loops or open polylines (paper 3.6).
+*/
+class AdaptivePathTest is LampreyTest
+    Math math
+
+    on create
+        SetName("AdaptivePath")
+    end
+
+    action Run
+        TestSquareGivesWalls()
+        TestWidthsMatchPoints()
+        TestOuterWallIsIndexZero()
+        TestWallCountIsSane()
+        TestOuterWallHasCorners()
+        TestWidthReachesBeads()
+        TestBarPointsStayInside()
+        TestBarValidityIsHonest()
+        TestEllPointsStayInside()
+        TestRingHasCentreBeadOnEverySide()
+        TestCentreBeadSurvivesRounding()
+        TestShortBulgeKeepsAdaptiveWalls()
+        TestEndAgainstSideIsPulledBack()
+        TestEndsThatMeetKeepTheirLength()
+        TestStraightBeadSimplifiesToItsEnds()
+        TestWidthRampSimplifiesToItsEnds()
+        TestWidthStepIsKept()
+        TestZigzagIsKept()
+        TestLoopKeepsCornersAndDirection()
+        TestSimplifyCanBeTurnedOff()
+    end
+
+    // an open bead of two points, 0.4 mm wide, with the given bead index
+    private action Bead(number x0, number y0, number x1, number y1, integer index) returns Contour
+        Contour bead
+        bead:AddPoint(x0, y0, 0.4)
+        bead:AddPoint(x1, y1, 0.4)
+        bead:closed = false
+        bead:wallIndex = index
+        return bead
+    end
+
+    private action Length(Contour c) returns number
+        number dx = c:TailX() - c:HeadX()
+        number dy = c:TailY() - c:HeadY()
+        return math:SquareRoot(dx * dx + dy * dy)
+    end
+
+    // A bead ending on the side of another (a T-junction) is pulled back by 0.75 of its width; the other is
+    // left alone.
+    action TestEndAgainstSideIsPulledBack
+        Case("end against side is pulled back")
+        Array<Contour> beads
+        beads:Add(Bead(0, 0, 10, 0, 0))
+        beads:Add(Bead(5, 0, 5, 5, 1))
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Array<Contour> trimmed = path:TrimTouchingEnds(beads)
+        ExpectTrue(trimmed:GetSize() = 2, "T-junction: both beads kept")
+        if trimmed:GetSize() = 2
+            Contour bar = trimmed:Get(0)
+            Contour stem = trimmed:Get(1)
+            ExpectTrue(Length(bar) > 9.999, "T-junction: the bead whose side is touched keeps its length")
+            ExpectTrue(stem:HeadY() > 0.299 and stem:HeadY() < 0.301, "T-junction: the touching end is pulled back 0.3 mm")
+            ExpectTrue(stem:TailY() > 4.999, "T-junction: the free end stays")
+        end
+        ExpectTrue(path:GetEndMeetingCount() = 0, "T-junction: no ends met end to end")
+    end
+
+    // Two open beads of different indexes that meet end to end continue each other: neither is shortened.
+    action TestEndsThatMeetKeepTheirLength
+        Case("ends that meet keep their length")
+        Array<Contour> beads
+        beads:Add(Bead(0, 0, 5, 0, 0))
+        beads:Add(Bead(5, 0, 10, 0, 1))
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Array<Contour> trimmed = path:TrimTouchingEnds(beads)
+        ExpectTrue(trimmed:GetSize() = 2, "end to end: both beads kept")
+        if trimmed:GetSize() = 2
+            ExpectTrue(Length(trimmed:Get(0)) > 4.999, "end to end: the first bead keeps its length")
+            ExpectTrue(Length(trimmed:Get(1)) > 4.999, "end to end: the second bead keeps its length")
+        end
+        ExpectTrue(path:GetEndMeetingCount() = 2, "end to end: both meeting ends are counted")
+    end
+
+    // an open bead along x from 0 to 10 mm with points 0.1 mm apart; y wobbles by plus or minus wobble, and the
+    // width runs from startWidth to endWidth, stepping at the middle when step is true
+    private action Line(number wobble, number startWidth, number endWidth, boolean step) returns Contour
+        Contour bead
+        integer i = 0
+        repeat while i <= 100
+            number y = -wobble
+            if i mod 2 = 1
+                y = wobble
+            end
+            number width = startWidth + (endWidth - startWidth) * cast(number, i) / 100.0
+            if step
+                width = startWidth
+                if i > 50
+                    width = endWidth
+                end
+            end
+            bead:AddPoint(cast(number, i) * 0.1, y, width)
+            i = i + 1
+        end
+        bead:closed = false
+        bead:wallIndex = 1
+        return bead
+    end
+
+    // A straight bead whose points wobble 0.004 mm off the line (under the 0.01 mm allowed) keeps only its ends.
+    action TestStraightBeadSimplifiesToItsEnds
+        Case("straight bead simplifies to its ends")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour bead = Line(0.004, 0.4, 0.4, false)
+        Contour simple = path:Simplify(bead)
+        ExpectTrue(simple:GetSize() = 2, "straight bead: only the ends are left")
+        ExpectTrue(simple:HeadX() = 0.0 and simple:TailX() > 9.9999 and simple:TailX() < 10.0001, "straight bead: the ends stay where they were")
+        ExpectTrue(simple:ws:GetSize() = 2, "straight bead: one width per point")
+        ExpectTrue(simple:wallIndex = 1 and not simple:closed, "straight bead: keeps its wall index and stays open")
+        ExpectTrue(path:GetSimplifiedCount() = 99, "straight bead: 99 points counted as dropped")
+    end
+
+    // Widths that change evenly along a straight bead are carried by its ends.
+    action TestWidthRampSimplifiesToItsEnds
+        Case("width ramp simplifies to its ends")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour simple = path:Simplify(Line(0.0, 0.3, 0.6, false))
+        ExpectTrue(simple:GetSize() = 2, "width ramp: only the ends are left")
+        if simple:GetSize() = 2
+            ExpectTrue(simple:ws:Get(0) > 0.2999 and simple:ws:Get(0) < 0.3001, "width ramp: the start keeps its width")
+            ExpectTrue(simple:ws:Get(1) > 0.5999 and simple:ws:Get(1) < 0.6001, "width ramp: the end keeps its width")
+        end
+    end
+
+    // A bead that jumps from 0.4 to 0.6 mm halfway keeps the points either side of the jump.
+    action TestWidthStepIsKept
+        Case("width step is kept")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour simple = path:Simplify(Line(0.0, 0.4, 0.6, true))
+        ExpectTrue(simple:GetSize() = 4, "width step: the ends and both sides of the step are left")
+        if simple:GetSize() = 4
+            ExpectTrue(simple:xs:Get(1) > 4.999 and simple:xs:Get(1) < 5.001 and simple:ws:Get(1) = 0.4,
+                  "width step: the last 0.4 mm point is kept")
+            ExpectTrue(simple:xs:Get(2) > 5.099 and simple:xs:Get(2) < 5.101 and simple:ws:Get(2) = 0.6,
+                  "width step: the first 0.6 mm point is kept")
+        end
+    end
+
+    // A wobble of 0.05 mm is more than the 0.01 mm allowed, so every point stays.
+    action TestZigzagIsKept
+        Case("zigzag is kept")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour bead = Line(0.05, 0.4, 0.4, false)
+        Contour simple = path:Simplify(bead)
+        ExpectTrue(simple:GetSize() = bead:GetSize(), "zigzag: every point is kept")
+        ExpectTrue(path:GetSimplifiedCount() = 0, "zigzag: nothing counted as dropped")
+    end
+
+    // a closed 10 mm square with points 0.5 mm apart, counter-clockwise from (0, 0)
+    private action SquareLoop returns Contour
+        Contour loop
+        integer k = 0
+        repeat while k < 20
+            loop:AddPoint(cast(number, k) * 0.5, 0.0, 0.4)
+            k = k + 1
+        end
+        k = 0
+        repeat while k < 20
+            loop:AddPoint(10.0, cast(number, k) * 0.5, 0.4)
+            k = k + 1
+        end
+        k = 0
+        repeat while k < 20
+            loop:AddPoint(10.0 - cast(number, k) * 0.5, 10.0, 0.4)
+            k = k + 1
+        end
+        k = 0
+        repeat while k < 20
+            loop:AddPoint(0.0, 10.0 - cast(number, k) * 0.5, 0.4)
+            k = k + 1
+        end
+        loop:closed = true
+        loop:wallIndex = 0
+        return loop
+    end
+
+    // A closed square loop keeps its four corners, stays closed and keeps its direction, either way round.
+    // The first point of a loop is always kept.
+    action TestLoopKeepsCornersAndDirection
+        Case("loop keeps corners and direction")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        Contour simple = path:Simplify(SquareLoop())
+        ExpectTrue(simple:GetSize() = 4, "square loop: the four corners are left")
+        ExpectTrue(simple:closed, "square loop: stays closed")
+        ExpectTrue(simple:SignedArea2() > 199.999 and simple:SignedArea2() < 200.001, "square loop: same area and direction")
+
+        Contour hole = SquareLoop()
+        hole:Reverse()
+        hole:isHole = true
+        Contour simpleHole = path:Simplify(hole)
+        // reversed, the loop starts at (0, 0.5), which is kept as its first point
+        ExpectTrue(simpleHole:GetSize() = 5, "square hole: the four corners and the first point are left")
+        ExpectTrue(simpleHole:SignedArea2() < -199.999 and simpleHole:SignedArea2() > -200.001,
+              "square hole: stays clockwise")
+        ExpectTrue(simpleHole:isHole, "square hole: still marked as a hole")
+    end
+
+    // Shares of 0 keep every point.
+    action TestSimplifyCanBeTurnedOff
+        Case("simplify can be turned off")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetSimplifyShares(0.0, 0.0)
+        Contour bead = Line(0.0, 0.4, 0.4, false)
+        ExpectTrue(path:Simplify(bead):GetSize() = bead:GetSize(), "turned off: every point is kept")
+    end
+
+    // a 10 mm square, counter-clockwise
+    private action Square returns Array<Contour>
+        Array<Contour> outline
+        Contour c
+        c:AddPoint(0.0, 0.0)
+        c:AddPoint(10.0, 0.0)
+        c:AddPoint(10.0, 10.0)
+        c:AddPoint(0.0, 10.0)
+        c:closed = true
+        outline:Add(c)
+        return outline
+    end
+
+    private action Walls returns Array<Contour>
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetWallCount(2)
+        return path:Generate(Square())
+    end
+
+    // a square must give at least one wall
+    action TestSquareGivesWalls()
+        Case("square gives walls")
+        Array<Contour> walls = Walls()
+        ExpectTrue(walls:GetSize() > 0, "a square gives at least one adaptive wall")
+    end
+
+    // every wall carries one width per point
+    action TestWidthsMatchPoints()
+        Case("widths match points")
+        Array<Contour> walls = Walls()
+        boolean ok = true
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if not wall:IsAdaptive()
+                ok = false
+            end
+            if wall:ws:GetSize() not= wall:GetSize()
+                ok = false
+            end
+            w = w + 1
+        end
+        ExpectTrue(ok, "every adaptive wall has one width per point")
+    end
+
+    // the outermost wall is index 0
+    action TestOuterWallIsIndexZero()
+        Case("outer wall is index zero")
+        Array<Contour> walls = Walls()
+        boolean found = false
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:wallIndex = 0
+                found = true
+            end
+            w = w + 1
+        end
+        ExpectTrue(found, "the square has an outer wall with wallIndex 0")
+    end
+
+    // a square with two walls gives a few walls, not one per site
+    action TestWallCountIsSane()
+        Case("wall count is sane")
+        Array<Contour> walls = Walls()
+        ExpectTrue(walls:GetSize() > 0 and walls:GetSize() <= 4,
+            "a square gives a few walls, not one per site")
+    end
+
+    // the outer wall has the square's corners and encloses its area
+    action TestOuterWallHasCorners()
+        Case("outer wall has corners")
+        Array<Contour> walls = Walls()
+        integer best = 0
+        number area = 0.0
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:wallIndex = 0 and wall:GetSize() > best
+                best = wall:GetSize()
+                area = wall:Area()
+            end
+            w = w + 1
+        end
+        ExpectTrue(best >= 4, "the outer wall has at least four corners")
+        ExpectTrue(area > 20.0, "the outer wall encloses most of the 10 mm square")
+    end
+
+    // the width set on AdaptivePath reaches the outer bead of the square
+    action TestWidthReachesBeads()
+        Case("width reaches beads")
+        AdaptivePath path
+        path:SetWidth(0.5)
+        path:SetWallCount(2)
+        Array<Contour> walls = path:Generate(Square())
+        boolean ok = walls:GetSize() > 0
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:wallIndex = 0
+                integer i = 0
+                repeat while i < wall:GetSize()
+                    if wall:ws:Get(i) < 0.45 or wall:ws:Get(i) > 0.55
+                        ok = false
+                    end
+                    i = i + 1
+                end
+            end
+            w = w + 1
+        end
+        ExpectTrue(ok, "the outer wall prints at the width set by SetWidth(0.5)")
+    end
+
+    // a 10 mm by 0.6 mm bar: too thin for two walls
+    private action Bar returns Array<Contour>
+        Array<Contour> outline
+        Contour c
+        c:AddPoint(0.0, 0.0)
+        c:AddPoint(10.0, 0.0)
+        c:AddPoint(10.0, 0.6)
+        c:AddPoint(0.0, 0.6)
+        c:closed = true
+        outline:Add(c)
+        return outline
+    end
+
+    // true when a point lies inside the bar, allowing 0.001 mm for rounding on the edges
+    private action InsideBar(number x, number y) returns boolean
+        return x >= -0.001 and x <= 10.001 and y >= -0.001 and y <= 0.601
+    end
+
+    // true when every wall is well formed: a closed loop has at least three points, an open polyline at least two
+    private action AllWellFormed(Array<Contour> walls) returns boolean
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:closed and wall:GetSize() < 3
+                return false
+            end
+            if not wall:closed and wall:GetSize() < 2
+                return false
+            end
+            w = w + 1
+        end
+        return true
+    end
+
+    // whatever the outcome, every point of every wall lies inside the bar and carries one width
+    action TestBarPointsStayInside()
+        Case("bar points stay inside")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetWallCount(2)
+        Array<Contour> walls = path:Generate(Bar())
+
+        boolean inside = true
+        boolean widthsMatch = true
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:ws:GetSize() not= wall:GetSize()
+                widthsMatch = false
+            end
+            integer i = 0
+            repeat while i < wall:GetSize()
+                if not InsideBar(wall:xs:Get(i), wall:ys:Get(i))
+                    inside = false
+                end
+                i = i + 1
+            end
+            w = w + 1
+        end
+        ExpectTrue(inside, "every bar wall point lies inside the bar")
+        ExpectTrue(widthsMatch, "every bar wall has one width per point")
+    end
+
+    // if the bar's walls are reported as valid, there is at least one and every one is well formed
+    // (open polylines are valid output, paper 3.6)
+    action TestBarValidityIsHonest()
+        Case("bar validity is honest")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetWallCount(2)
+        Array<Contour> walls = path:Generate(Bar())
+        ExpectTrue(not path:IsValid() or (walls:GetSize() > 0 and AllWellFormed(walls)),
+              "a bar reported valid has walls, each well formed")
+    end
+
+    // an L: a 10 mm square with its top-right 5 mm corner removed
+    private action Ell returns Array<Contour>
+        Array<Contour> outline
+        Contour c
+        c:AddPoint(0.0, 0.0)
+        c:AddPoint(10.0, 0.0)
+        c:AddPoint(10.0, 5.0)
+        c:AddPoint(5.0, 5.0)
+        c:AddPoint(5.0, 10.0)
+        c:AddPoint(0.0, 10.0)
+        c:closed = true
+        outline:Add(c)
+        return outline
+    end
+
+    // true when (x, y) is inside the L (with a little slack on its edges)
+    private action InsideEll(number x, number y) returns boolean
+        if x < -0.001 or y < -0.001 or x > 10.001 or y > 10.001
+            return false
+        end
+        if x > 5.001 and y > 5.001
+            return false
+        end
+        return true
+    end
+
+    // whatever the outcome, every wall point lies inside the L and carries one width
+    action TestEllPointsStayInside()
+        Case("ell points stay inside")
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetWallCount(2)
+        Array<Contour> walls = path:Generate(Ell())
+
+        boolean inside = true
+        boolean widthsMatch = true
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:ws:GetSize() not= wall:GetSize()
+                widthsMatch = false
+            end
+            integer i = 0
+            repeat while i < wall:GetSize()
+                if not InsideEll(wall:xs:Get(i), wall:ys:Get(i))
+                    inside = false
+                end
+                i = i + 1
+            end
+            w = w + 1
+        end
+        ExpectTrue(inside, "every L wall point lies inside the L")
+        ExpectTrue(widthsMatch, "every L wall has one width per point")
+    end
+
+    // A square ring with 2.0 mm walls (outer 0..12, hole 2..10) and three walls: q(2.0) = 5 beads of 0.4 mm on
+    // every side, the middle one on the wall's centre line (1.0 mm in). Each side must have a wall point on its
+    // centre line near its middle. On 3dbenchy (layer 74, the box) one side lost this bead and left a 0.4 mm gap.
+    action TestRingHasCentreBeadOnEverySide()
+        Case("ring has centre bead on every side")
+        Contour outer
+        outer:AddPoint(0, 0)
+        outer:AddPoint(12, 0)
+        outer:AddPoint(12, 12)
+        outer:AddPoint(0, 12)
+        outer:closed = true
+        Contour hole
+        hole:AddPoint(2, 2)
+        hole:AddPoint(2, 10)
+        hole:AddPoint(10, 10)
+        hole:AddPoint(10, 2)
+        hole:closed = true
+        hole:isHole = true
+        Array<Contour> outline
+        outline:Add(outer)
+        outline:Add(hole)
+
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetWallCount(3)
+        Array<Contour> walls = path:Generate(outline)
+
+        ExpectTrue(path:IsValid(), "the 2 mm ring gives usable adaptive walls")
+        ExpectTrue(HasPointNear(walls, 6.0, 1.0), "the bottom side has its centre bead")
+        ExpectTrue(HasPointNear(walls, 6.0, 11.0), "the top side has its centre bead")
+        ExpectTrue(HasPointNear(walls, 1.0, 6.0), "the left side has its centre bead")
+        ExpectTrue(HasPointNear(walls, 11.0, 6.0), "the right side has its centre bead")
+    end
+
+    // true when some wall segment passes within 0.05 mm of (x, y)
+    private action HasPointNear(Array<Contour> walls, number x, number y) returns boolean
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour c = walls:Get(w)
+            integer n = c:GetSize()
+            integer segments = n - 1
+            if c:closed
+                segments = n
+            end
+            integer s = 0
+            repeat while s < segments
+                integer t = (s + 1) mod n
+                number ax = c:xs:Get(s)
+                number ay = c:ys:Get(s)
+                number dx = c:xs:Get(t) - ax
+                number dy = c:ys:Get(t) - ay
+                number len2 = dx * dx + dy * dy
+                number u = 0.0
+                if len2 > 0.0
+                    u = ((x - ax) * dx + (y - ay) * dy) / len2
+                end
+                if u < 0.0
+                    u = 0.0
+                end
+                if u > 1.0
+                    u = 1.0
+                end
+                number px = ax + u * dx - x
+                number py = ay + u * dy - y
+                if px * px + py * py < 0.0025
+                    return true
+                end
+                s = s + 1
+            end
+            w = w + 1
+        end
+        return false
+    end
+
+    // Squares with walls from 1.85 to 2.15 mm (five beads with three walls), placed at the benchy's coordinates so
+    // the sums of widths don't come out exact. Every side must keep its centre bead: on 3dbenchy (layer 74, the box)
+    // the centre bead's location landed a rounding error above the node radius and lost its sites.
+    action TestCentreBeadSurvivesRounding()
+        Case("centre bead survives rounding")
+        integer missing = 0
+        integer step = 0
+        repeat while step <= 30
+            number d = 1.85 + 0.01 * cast(number, step)
+            number x0 = 109.179
+            number y0 = 121.997
+            number s = 12.0
+            Contour outer
+            outer:AddPoint(x0, y0)
+            outer:AddPoint(x0 + s, y0)
+            outer:AddPoint(x0 + s, y0 + s)
+            outer:AddPoint(x0, y0 + s)
+            outer:closed = true
+            Contour hole
+            hole:AddPoint(x0 + d, y0 + d)
+            hole:AddPoint(x0 + d, y0 + s - d)
+            hole:AddPoint(x0 + s - d, y0 + s - d)
+            hole:AddPoint(x0 + s - d, y0 + d)
+            hole:closed = true
+            hole:isHole = true
+            Array<Contour> outline
+            outline:Add(outer)
+            outline:Add(hole)
+
+            AdaptivePath path
+            path:SetWidth(0.4)
+            path:SetWallCount(3)
+            Array<Contour> walls = path:Generate(outline)
+            number mid = s / 2.0
+            number c = d / 2.0
+            if not HasPointNear(walls, x0 + mid, y0 + c)
+                missing = missing + 1
+            end
+            if not HasPointNear(walls, x0 + mid, y0 + s - c)
+                missing = missing + 1
+            end
+            if not HasPointNear(walls, x0 + c, y0 + mid)
+                missing = missing + 1
+            end
+            if not HasPointNear(walls, x0 + s - c, y0 + mid)
+                missing = missing + 1
+            end
+            step = step + 1
+        end
+        ExpectTrue(missing = 0, "every side of 31 offset squares keeps its centre bead (" + missing + " missing)")
+    end
+
+    // A 0.9 mm strip with a 1.3 mm bulge 0.8 mm long: the bulge would take three beads, but BeadTransitions
+    // dissolves so short a rise, so the strip's two beads widen over it (about 0.65 mm in a Java model of the
+    // pipeline). The outer bead is printed at HighWidth there instead of the layer falling back to uniform walls
+    // (a werewolf model lost 70 of 352 layers that way).
+    action TestShortBulgeKeepsAdaptiveWalls()
+        Case("short bulge keeps adaptive walls")
+        Contour c
+        c:AddPoint(0.0, 0.0)
+        c:AddPoint(10.0, 0.0)
+        c:AddPoint(10.0, 0.9)
+        c:AddPoint(5.7, 0.9)
+        c:AddPoint(5.4, 1.3)
+        c:AddPoint(4.6, 1.3)
+        c:AddPoint(4.3, 0.9)
+        c:AddPoint(0.0, 0.9)
+        c:closed = true
+        Array<Contour> outline
+        outline:Add(c)
+
+        AdaptivePath path
+        path:SetWidth(0.4)
+        path:SetWallCount(2)
+        Array<Contour> walls = path:Generate(outline)
+        ExpectTrue(path:IsValid(), "a strip with a short bulge keeps adaptive walls (" + path:Reason() + ", "
+              + path:GetClampedCount() + " points printed at the widest width)")
+
+        boolean capped = true
+        integer w = 0
+        repeat while w < walls:GetSize()
+            Contour wall = walls:Get(w)
+            if wall:wallIndex = 0
+                integer k = 0
+                repeat while k < wall:GetSize()
+                    if wall:ws:Get(k) > path:HighWidth() + 0.000001
+                        capped = false
+                    end
+                    k = k + 1
+                end
+            end
+            w = w + 1
+        end
+        ExpectTrue(capped, "no outer wall point is wider than HighWidth")
+    end
+
+end

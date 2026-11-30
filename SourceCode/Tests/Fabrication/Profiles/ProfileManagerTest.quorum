@@ -4,8 +4,8 @@ use Libraries.Containers.Array
 use Libraries.Language.Errors.FileNotFoundError
 use Libraries.Fabrication.Profiles.Profile
 use Libraries.Fabrication.Profiles.ProfileManager
-use Tests.LampreyTest
-use Tests.TestFiles
+use Tests.Support.LampreyTest
+use Tests.Support.TestFiles
 
 /*
 Tests ProfileManager, and the shipped Profiles/profiles.json: every profile

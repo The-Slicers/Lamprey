@@ -4,7 +4,7 @@ use Libraries.Containers.Array
 use Libraries.Containers.Number64BitArray
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.ConvexHull
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /* Tests Libraries.Fabrication.Geometry.ConvexHull (Andrew's monotone chain). */
 class ConvexHullTest is LampreyTest

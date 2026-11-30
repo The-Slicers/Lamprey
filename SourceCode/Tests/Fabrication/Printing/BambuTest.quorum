@@ -13,9 +13,9 @@ use Libraries.Fabrication.Printing.Bambu.BambuProjectSettings
 use Libraries.Fabrication.Printing.Bambu.BambuSettingsMap
 use Libraries.Fabrication.Profiles.ProfileManager
 use Libraries.Fabrication.Profiles.Profile
-use Tests.LampreyTest
-use Tests.TestModels
-use Tests.TestFiles
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
+use Tests.Support.TestFiles
 
 /*
 Tests the Bambu Lab printing classes (BambuPackager, BambuProjectSettings,

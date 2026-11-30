@@ -3,7 +3,7 @@ package Tests.Fabrication
 use Libraries.Fabrication.ArgumentChecker
 use Libraries.Language.Errors.InvalidArgumentError
 use Libraries.Language.Errors.FileNotFoundError
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /* Tests Libraries.Fabrication.ArgumentChecker, which every Set action relies on to reject bad settings. */
 class ArgumentCheckerTest is LampreyTest

@@ -19,26 +19,42 @@ use Tests.Fabrication.Geometry.PolygonOffsetterTest
 use Tests.Fabrication.Geometry.LineFillTest
 use Tests.Fabrication.Geometry.PathRoleTest
 use Tests.Fabrication.Geometry.TriangleMeshTest
+use Tests.Fabrication.Geometry.ContourWidthTest
+use Tests.Fabrication.Geometry.Adaptive.OutlineEdgesTest
+use Tests.Fabrication.Geometry.Adaptive.VoronoiDiagramTest
+use Tests.Fabrication.Geometry.Adaptive.SkeletalTrapezoidationTest
+use Tests.Fabrication.Geometry.Adaptive.CenterMarkingTest
+use Tests.Fabrication.Geometry.Adaptive.BeadTransitionsTest
+use Tests.Fabrication.Geometry.Adaptive.BeadPlacementTest
+use Tests.Fabrication.Geometry.Adaptive.InwardDistributedTest
+use Tests.Fabrication.Geometry.Adaptive.ToolpathExtractionTest
 use Tests.Fabrication.Slicing.MeshSlicerTest
 use Tests.Fabrication.Slicing.ContourGeneratorTest
 use Tests.Fabrication.Slicing.PathGeneratorTest
 use Tests.Fabrication.Slicing.PathOrdererTest
 use Tests.Fabrication.Slicing.SkirtGeneratorTest
 use Tests.Fabrication.Slicing.TreeSupportTest
+use Tests.Fabrication.Slicing.PathOrdererWidthTest
+use Tests.Fabrication.Slicing.AdaptivePathTest
+use Tests.Fabrication.Slicing.AdaptiveFillTest
+use Tests.Fabrication.Slicing.CoverageTest
+use Tests.Fabrication.Slicing.ShapeTest
 use Tests.Fabrication.Printing.GcodeWriterTest
 use Tests.Fabrication.Printing.BambuTest
 use Tests.Fabrication.Profiles.ProfileTest
 use Tests.Fabrication.Profiles.ProfileManagerTest
 use Tests.Integration.SliceJobTest
 use Tests.Integration.RegressionTest
+use Tests.Support.LampreyTest
 
 /*
 The LampreyTests class runs every Lamprey test and prints a report: one line
 per test, every failed expectation under it, and a total. It is organised
 like the Quorum library's own tests (Library/Tests/<Area>): unit tests per
-library package, then integration tests that slice whole models, then
-regression tests that compare full slices against recorded baselines, then
-the adaptive (variable-width) wall suites, which count their own checks.
+library package, then integration tests that slice whole models and
+regression tests that compare full slices against recorded baselines. Every
+test extends Tests.Support.LampreyTest and lives in the package that matches
+the code it tests.
 
 Run it by setting runTests to true at the top of Main, or from code:
 
@@ -106,6 +122,27 @@ class LampreyTests
         RunTest(pathRoleTest)
         TriangleMeshTest triangleMeshTest
         RunTest(triangleMeshTest)
+        ContourWidthTest contourWidthTest
+        RunTest(contourWidthTest)
+
+        output ""
+        output "Fabrication.Geometry.Adaptive"
+        OutlineEdgesTest outlineEdgesTest
+        RunTest(outlineEdgesTest)
+        VoronoiDiagramTest voronoiDiagramTest
+        RunTest(voronoiDiagramTest)
+        SkeletalTrapezoidationTest skeletalTrapezoidationTest
+        RunTest(skeletalTrapezoidationTest)
+        CenterMarkingTest centerMarkingTest
+        RunTest(centerMarkingTest)
+        BeadTransitionsTest beadTransitionsTest
+        RunTest(beadTransitionsTest)
+        BeadPlacementTest beadPlacementTest
+        RunTest(beadPlacementTest)
+        InwardDistributedTest inwardDistributedTest
+        RunTest(inwardDistributedTest)
+        ToolpathExtractionTest toolpathExtractionTest
+        RunTest(toolpathExtractionTest)
 
         output ""
         output "Fabrication.Slicing"
@@ -121,6 +158,16 @@ class LampreyTests
         RunTest(skirtGeneratorTest)
         TreeSupportTest treeSupportTest
         RunTest(treeSupportTest)
+        PathOrdererWidthTest pathOrdererWidthTest
+        RunTest(pathOrdererWidthTest)
+        AdaptivePathTest adaptivePathTest
+        RunTest(adaptivePathTest)
+        AdaptiveFillTest adaptiveFillTest
+        RunTest(adaptiveFillTest)
+        CoverageTest coverageTest
+        RunTest(coverageTest)
+        ShapeTest shapeTest
+        RunTest(shapeTest)
 
         output ""
         output "Fabrication.Printing"
@@ -143,60 +190,19 @@ class LampreyTests
         RegressionTest regressionTest
         RunTest(regressionTest)
 
-        output ""
-        output "Adaptive walls"
-        integer adaptiveFailed = RunAdaptive()
-
-        return Report(adaptiveFailed)
+        return Report()
     end
 
-    /* Runs the adaptive wall suites; returns how many of their checks failed. */
-    private action RunAdaptive returns integer
-        integer failed = 0
-
-        ContourWidthTests contourWidth
-        failed = failed + contourWidth:Run()
-        PathOrdererWidthTests orderWidth
-        failed = failed + orderWidth:Run()
-        OutlineEdgesTests outlineEdges
-        failed = failed + outlineEdges:Run()
-        VoronoiDiagramTests voronoiDiagram
-        failed = failed + voronoiDiagram:Run()
-        SkeletalTrapezoidationTests skeleton
-        failed = failed + skeleton:Run()
-        CenterMarkingTests centre
-        failed = failed + centre:Run()
-        BeadTransitionsTests transitions
-        failed = failed + transitions:Run()
-        BeadPlacementTests placement
-        failed = failed + placement:Run()
-        InwardDistributedTests inward
-        failed = failed + inward:Run()
-        ToolpathExtractionTests extraction
-        failed = failed + extraction:Run()
-        AdaptiveFillTests adaptFill
-        failed = failed + adaptFill:Run()
-        CoverageTests coverage
-        failed = failed + coverage:Run()
-        AdaptivePathTests adaptivePath
-        failed = failed + adaptivePath:Run()
-        ShapeTests shapes
-        failed = failed + shapes:Run()
-
-        output "Adaptive wall checks: " + failed + " failed"
-        return failed
-    end
-
-    private action Report(integer adaptiveFailed) returns integer
+    private action Report returns integer
         output ""
         output tester:GetPassingSize() + " of " + tester:GetSize() + " tests passed (" + totalChecks + " checks, "
-            + failedChecks + " failed); adaptive wall checks: " + adaptiveFailed + " failed"
-        if tester:GetFailingSize() = 0 and adaptiveFailed = 0
+            + failedChecks + " failed)"
+        if tester:GetFailingSize() = 0
             output "ALL TESTS PASSED"
         else
-            output "FAILED: " + tester:GetFailingSize() + " tests, " + adaptiveFailed + " adaptive wall checks"
+            output "FAILED: " + tester:GetFailingSize() + " tests"
         end
-        return tester:GetFailingSize() + adaptiveFailed
+        return tester:GetFailingSize()
     end
 
     /* Runs one test, catching an error so the remaining tests still run. */

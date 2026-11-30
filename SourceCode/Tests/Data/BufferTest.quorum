@@ -3,7 +3,7 @@ package Tests.Data
 use Libraries.Data.Containers.NumberBuffer
 use Libraries.Data.Containers.IntegerBuffer
 use Libraries.Language.Errors.InvalidLocationError
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /* Tests Libraries.Data.Containers.NumberBuffer and IntegerBuffer, which hold every coordinate and index list in the slicer. */
 class BufferTest is LampreyTest

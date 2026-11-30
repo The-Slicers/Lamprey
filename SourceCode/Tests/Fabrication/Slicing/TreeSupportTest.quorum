@@ -4,8 +4,8 @@ use Libraries.Containers.Array
 use Libraries.Language.Errors.InvalidArgumentError
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Slicing.TreeSupport
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /*
 Tests Libraries.Fabrication.Slicing.TreeSupport on the Ledge model: a

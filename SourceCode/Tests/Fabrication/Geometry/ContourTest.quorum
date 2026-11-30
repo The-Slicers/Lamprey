@@ -1,8 +1,8 @@
 package Tests.Fabrication.Geometry
 
 use Libraries.Fabrication.Geometry.Contour
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /* Tests Libraries.Fabrication.Geometry.Contour, the path type every stage passes around. */
 class ContourTest is LampreyTest

@@ -11,7 +11,7 @@ import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 
 import plugins.quorum.Libraries.Data.Compression.ZipWriter;
-import plugins.quorum.Libraries.Fabrication.Geometry.VoronoiJava;
+import plugins.quorum.Libraries.Fabrication.Geometry.Adaptive.VoronoiJava;
 
 /**
  * Tests for Lamprey's Java plugins, ZipWriter and VoronoiJava (Plugins/src),

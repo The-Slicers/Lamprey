@@ -6,8 +6,8 @@ use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.PathRole
 use Libraries.Fabrication.Slicing.PathGenerator
 use Libraries.Fabrication.Slicing.PathOrderer
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 use Libraries.Data.Containers.IntegerBuffer
 
 /* Tests Libraries.Fabrication.Slicing.PathOrderer: printing order, roles, seams and cleanup. */

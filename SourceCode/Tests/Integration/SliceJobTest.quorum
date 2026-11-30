@@ -10,10 +10,10 @@ use Libraries.Fabrication.Profiles.Profile
 use Libraries.Fabrication.Profiles.ProfileManager
 use Libraries.System.File
 use Libraries.System.FileWriter
-use Tests.LampreyTest
-use Tests.TestModels
-use Tests.TestFiles
-use Tests.GcodeReader
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
+use Tests.Support.TestFiles
+use Tests.Support.GcodeReader
 
 /*
 Integration tests: whole slices, model to G-code, with every shipped profile

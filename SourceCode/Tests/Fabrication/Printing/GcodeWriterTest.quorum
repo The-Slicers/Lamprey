@@ -8,10 +8,10 @@ use Libraries.Compute.Math
 use Libraries.Fabrication.Slicing.PathGenerator
 use Libraries.Fabrication.Slicing.PathOrderer
 use Libraries.Fabrication.Printing.GcodeWriter
-use Tests.LampreyTest
-use Tests.TestModels
-use Tests.TestFiles
-use Tests.GcodeReader
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
+use Tests.Support.TestFiles
+use Tests.Support.GcodeReader
 use Libraries.Data.Containers.IntegerBuffer
 
 /*

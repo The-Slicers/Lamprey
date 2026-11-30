@@ -5,8 +5,8 @@ use Libraries.Compute.Math
 use Libraries.Language.Errors.InvalidArgumentError
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Slicing.PathGenerator
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /*
 Tests Libraries.Fabrication.Slicing.PathGenerator on a 20 mm cube (100

@@ -3,7 +3,7 @@ package Tests.Data
 use Libraries.Containers.Array
 use Libraries.Data.Formats.JavaScriptObjectNotationTemplate
 use Libraries.Language.Errors.ParseError
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /*
 Tests Libraries.Data.Formats.JavaScriptObjectNotationTemplate, which edits

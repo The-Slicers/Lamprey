@@ -8,10 +8,10 @@ use Libraries.Fabrication.SliceJob
 use Libraries.Fabrication.Profiles.ProfileManager
 use Libraries.Fabrication.Printing.Bambu.BambuPackager
 use Libraries.Data.Compression.ZipReader
-use Tests.LampreyTest
-use Tests.TestModels
-use Tests.TestFiles
-use Tests.GcodeReader
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
+use Tests.Support.TestFiles
+use Tests.Support.GcodeReader
 
 /*
 Regression tests: slices fixed models with frozen profiles

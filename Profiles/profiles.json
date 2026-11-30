@@ -1,5 +1,5 @@
 {
-    "_about": "Lamprey slicer profiles. Each profile lists only what it changes; 'inherits' names the profile it starts from, and anything not set anywhere uses the default in SourceCode/Profiles/ProfileSchema.quorum. Keys starting with _ are comments.",
+    "_about": "Lamprey slicer profiles. Each profile lists only what it changes; 'inherits' names the profile it starts from, and anything not set anywhere uses the default in SourceCode/Libraries/Fabrication/Profiles/ProfileSchema.quorum. Keys starting with _ are comments.",
 
     "bambu-p2s": {
         "_note": "Values from Main.BambuRun, except the bed: the P2S is 256 x 256 x 256 (Main used 220, which centred prints at 110, 110 and would tell Bambu Studio the plate is 220 mm).",

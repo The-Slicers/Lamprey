@@ -4,8 +4,8 @@ use Libraries.Containers.Array
 use Libraries.Compute.Math
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.LineFill
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /* Tests Libraries.Fabrication.Geometry.LineFill, the hatch behind infill, skin and support fill. */
 class LineFillTest is LampreyTest

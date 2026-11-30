@@ -3,8 +3,8 @@ package Tests.Fabrication.Geometry
 use Libraries.Containers.Array
 use Libraries.Fabrication.Geometry.Contour
 use Libraries.Fabrication.Geometry.ContourLayers
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /* Tests Libraries.Fabrication.Geometry.ContourLayers. */
 class ContourLayersTest is LampreyTest

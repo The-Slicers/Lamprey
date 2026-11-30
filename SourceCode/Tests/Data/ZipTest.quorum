@@ -6,7 +6,7 @@ use Libraries.System.FileWriter
 use Libraries.Language.Errors.Error
 use Libraries.Data.Compression.ZipWriter
 use Libraries.Data.Compression.ZipReader
-use Tests.LampreyTest
+use Tests.Support.LampreyTest
 
 /*
 Tests ZipWriter (Lamprey's only Java plugin, in Plugins/lamprey-plugins.jar)

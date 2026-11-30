@@ -7,8 +7,8 @@ use Libraries.Containers.Integer32BitArray
 use Libraries.Game.Graphics.Models.Data.ModelData
 use Libraries.Game.Graphics.Models.Data.MeshData
 use Libraries.Fabrication.Geometry.TriangleMesh
-use Tests.LampreyTest
-use Tests.TestModels
+use Tests.Support.LampreyTest
+use Tests.Support.TestModels
 
 /* Tests Libraries.Fabrication.Geometry.TriangleMesh: flattening a model's meshes, and rejecting broken ones. */
 class TriangleMeshTest is LampreyTest
