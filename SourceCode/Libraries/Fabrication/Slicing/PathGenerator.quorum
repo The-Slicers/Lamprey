@@ -55,6 +55,15 @@ class PathGenerator
     number minInfillLength = 0.4
     // shortest tip dot worth printing (mm); anything smaller is a speck
     number minDotLength = 0.1
+    // AdaptivePockets: pockets smaller than this share of a line width squared (0.04 mm2 at 0.4 mm) are
+    // left alone: the squish of the beads beside them fills them
+    number pocketShare = 0.25
+    // ... and pockets with nothing left after insetting by this share of a line width (0.06 mm) are slivers
+    number pocketCoreShare = 0.15
+    // ... and fill areas on adaptive islands smaller than this share of a line width squared (0.64 mm2) are
+    // left in the pockets: too small for the fill to cover reliably
+    number fillablePieceShare = 4.0
+    integer pocketsFilled = 0
     // layer 0's solid fill is printed as continuous zigzags (no loose line
     // ends that can peel off the bed)
     boolean joinFirstLayer = true
@@ -698,6 +707,7 @@ class PathGenerator
         adaptiveClamped = 0
         adaptiveEndMeetings = 0
         adaptiveSimplified = 0
+        pocketsFilled = 0
         walls:Empty()
         skin:Empty()
         infill:Empty()
@@ -751,7 +761,11 @@ class PathGenerator
                         // this plane ask for the same depth
                         AddAll(inner, FitInset(adaptivePart, lineWidth * cast(number, wallCount), true))
                         AddAll(adaptiveOutline, adaptivePart)
-                        AddAll(adaptiveWide, WideBeadArea(beadWalls))
+                        Array<Contour> wideBeads = WideBeadArea(beadWalls)
+                        AddAll(adaptiveWide, wideBeads)
+                        if gapFill
+                            AdaptivePockets(adaptivePart, beadWalls, wideBeads, p)
+                        end
                     end
                 end
 
@@ -871,6 +885,7 @@ class PathGenerator
                 output "adaptive bead points printed at the widest allowed width: " + adaptiveClamped
                 output "adaptive bead ends that met another bead's end (kept full length): " + adaptiveEndMeetings
                 output "adaptive bead points dropped by simplifying: " + adaptiveSimplified
+                output "pockets beside adaptive beads filled: " + pocketsFilled
             end
         end
     end
@@ -2528,14 +2543,24 @@ class PathGenerator
     // two bands leave on the outside of the turn. (Gentler turns leave slivers far too thin for a fill line.)
     // Returns how many pieces were added.
     private action AddWideBeadBands(Array<Contour> beads) returns integer
-        number margin = lineWidth * (0.5 - adaptiveFillOverlap)
+        return AddBeadBands(beads, true, lineWidth * (0.5 - adaptiveFillOverlap))
+    end
+
+    // AddWideBeadBands' sweep, for either the wide stretches of the innermost beads (wideOnly) or every
+    // segment of every bead. Each band reaches margin past the bead's half width (0 for the bead's own
+    // footprint). Returns how many pieces were added to ops.
+    private action AddBeadBands(Array<Contour> beads, boolean wideOnly, number margin) returns integer
         number wideLimit = lineWidth * 1.000001
         integer added = 0
         integer c = 0
         repeat while c < beads:GetSize()
             Contour bead = beads:Get(c)
             integer n = bead:GetSize()
-            if n >= 2 and bead:IsAdaptive() and bead:wallIndex = wallCount - 1
+            boolean sweep = n >= 2 and bead:IsAdaptive()
+            if wideOnly and bead:wallIndex not= wallCount - 1
+                sweep = false
+            end
+            if sweep
                 integer segments = n - 1
                 if bead:closed
                     segments = n
@@ -2545,7 +2570,7 @@ class PathGenerator
                 integer s = 0
                 repeat while s < segments
                     integer t = (s + 1) mod n
-                    if bead:ws:Get(s) > wideLimit or bead:ws:Get(t) > wideLimit
+                    if not wideOnly or bead:ws:Get(s) > wideLimit or bead:ws:Get(t) > wideLimit
                         wide:Add(1)
                     else
                         wide:Add(0)
@@ -2625,6 +2650,188 @@ class PathGenerator
             c = c + 1
         end
         return added
+    end
+
+    // The pockets adaptive beads leave on an island: where the island is wider than the beads reach and too
+    // narrow for fill (a thin stroke's outer corner, the outside of a T-junction where one bead's end was
+    // pulled back, the tip of a chevron). Uniform walls have GapFill for these; adaptive islands had nothing,
+    // so the pockets stayed open on every layer. Each pocket of at least pocketShare * lineWidth^2 gets a
+    // dab holding about its volume (PocketDab). The fill's reach (AdaptiveFillArea grown by half a line
+    // width) is left out: fill covers it.
+    private action AdaptivePockets(Array<Contour> islands, Array<Contour> beads, Array<Contour> wide, integer p)
+        ops:Clear()
+        if AddBeadBands(beads, false, 0.0) = 0
+            return now
+        end
+        Array<Contour> reached = ops:Resolve(1, p)
+        Array<Contour> pockets = ops:Difference(islands, reached, p)
+        if pockets:GetSize() = 0
+            return now
+        end
+        // Only fill areas big enough to get lines are left to the fill. A small one (the diamond inside a
+        // chevron's point, where two strokes meet) is too short for a skin line and missed by sparse infill,
+        // so it stays in the pocket, and the pocket goes to gapAreas so the fill keeps out of it.
+        Array<Contour> fillCentres = AdaptiveFillArea(islands, wide)
+        Array<Contour> fillable
+        if fillCentres:GetSize() > 0
+            IntegerBuffer centreHoles
+            HoleFlags(fillCentres, centreHoles)
+            number fillableArea = lineWidth * lineWidth * fillablePieceShare
+            integer f = 0
+            repeat while f < fillCentres:GetSize()
+                Contour piece = fillCentres:Get(f)
+                if centreHoles:Get(f) = 1 or piece:Area() >= fillableArea
+                    fillable:Add(piece)
+                end
+                f = f + 1
+            end
+        end
+        if fillable:GetSize() > 0
+            Array<Contour> fillReach = ExactOutset(fillable, lineWidth * 0.5)
+            if fillReach:GetSize() > 0
+                pockets = ops:Difference(pockets, fillReach, p)
+            end
+        end
+        IntegerBuffer holes
+        HoleFlags(pockets, holes)
+        number smallest = lineWidth * lineWidth * pocketShare
+        integer i = 0
+        repeat while i < pockets:GetSize()
+            Contour pocket = pockets:Get(i)
+            if holes:Get(i) = 0 and pocket:GetSize() >= 3 and pocket:Area() >= smallest
+                if PocketDab(pocket, p)
+                    pocketsFilled = pocketsFilled + 1
+                    gapAreas:Add(pocket)
+                end
+            end
+            i = i + 1
+        end
+    end
+
+    // One dab for a pocket beside adaptive beads, holding about the pocket's plastic: a line width wide and
+    // area / lineWidth long, through the pocket's deepest point along its long axis, cut short where it
+    // would leave the pocket. Not CenterLine: most pockets are crescents curled round a bead's turn, where
+    // a straight centre line doesn't fit and the mean of the corners lies outside, so CenterLine dropped
+    // them. A sliver (nothing left after insetting by pocketCoreShare of a line width: the seam between two
+    // beads that nearly meet) gets nothing; a full line there would pile up plastic. Returns true if a dab
+    // was added.
+    private action PocketDab(Contour pocket, integer p) returns boolean
+        Array<Contour> one
+        one:Add(pocket)
+        Array<Contour> core = offsetter:OffsetRounded(one, lineWidth * pocketCoreShare)
+        // the deepest point: the core vertex farthest from the pocket's outline
+        number px = 0.0
+        number py = 0.0
+        number deepest = -1.0
+        integer c = 0
+        repeat while c < core:GetSize()
+            Contour ring = core:Get(c)
+            integer k = 0
+            repeat while k < ring:GetSize()
+                number qx = ring:xs:Get(k)
+                number qy = ring:ys:Get(k)
+                number depth = EdgeDistance(pocket, qx, qy)
+                if depth > deepest and pocket:ContainsPoint(qx, qy)
+                    deepest = depth
+                    px = qx
+                    py = qy
+                end
+                k = k + 1
+            end
+            c = c + 1
+        end
+        if deepest < 0.0
+            return false
+        end
+
+        // the long axis: power iteration on the spread of the outline's points (as in CenterLine)
+        integer n = pocket:GetSize()
+        number mx = 0.0
+        number my = 0.0
+        integer i = 0
+        repeat while i < n
+            mx = mx + pocket:xs:Get(i)
+            my = my + pocket:ys:Get(i)
+            i = i + 1
+        end
+        mx = mx / cast(number, n)
+        my = my / cast(number, n)
+        number sxx = 0.0
+        number sxy = 0.0
+        number syy = 0.0
+        i = 0
+        repeat while i < n
+            number ex = pocket:xs:Get(i) - mx
+            number ey = pocket:ys:Get(i) - my
+            sxx = sxx + ex * ex
+            sxy = sxy + ex * ey
+            syy = syy + ey * ey
+            i = i + 1
+        end
+        number ax = 1.0
+        number ay = 0.37
+        integer it = 0
+        repeat while it < 16
+            number nx = sxx * ax + sxy * ay
+            number ny = sxy * ax + syy * ay
+            number nlen = math:SquareRoot(nx * nx + ny * ny)
+            if nlen < 0.000000001
+                it = 16
+            else
+                ax = nx / nlen
+                ay = ny / nlen
+                it = it + 1
+            end
+        end
+
+        // half the volume-matched length each way from the deepest point, stopping at the pocket's edge
+        number half = pocket:Area() / lineWidth / 2.0
+        number step = lineWidth * 0.025
+        number ahead = 0.0
+        repeat while ahead < half and pocket:ContainsPoint(px + ax * (ahead + step), py + ay * (ahead + step))
+            ahead = ahead + step
+        end
+        number behind = 0.0
+        repeat while behind < half and pocket:ContainsPoint(px - ax * (behind + step), py - ay * (behind + step))
+            behind = behind + step
+        end
+        if ahead + behind < minDotLength
+            ahead = minDotLength / 2.0
+            behind = minDotLength / 2.0
+        end
+        Contour dab
+        dab:AddPoint(px - ax * behind, py - ay * behind)
+        dab:AddPoint(px + ax * ahead, py + ay * ahead)
+        dab:closed = false
+        dab:planeIndex = p
+        dab:keepShort = true
+        skin:Add(dab)
+        return true
+    end
+
+    // distance from (x, y) to the nearest edge of con (mm)
+    private action EdgeDistance(Contour con, number x, number y) returns number
+        number best = -1.0
+        integer n = con:GetSize()
+        integer j = n - 1
+        integer k = 0
+        repeat while k < n
+            number d2 = util:SegmentDistance2(x, y, con:xs:Get(j), con:ys:Get(j), con:xs:Get(k), con:ys:Get(k))
+            if best < 0.0 or d2 < best
+                best = d2
+            end
+            j = k
+            k = k + 1
+        end
+        if best < 0.0
+            return 0.0
+        end
+        return math:SquareRoot(best)
+    end
+
+    // how many pockets beside adaptive beads were filled (since the last Generate)
+    action GetAdaptivePocketCount returns integer
+        return pocketsFilled
     end
 
     // list[start[p] ... start[p + 1]]

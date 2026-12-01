@@ -73,6 +73,9 @@ class CoverageTest is LampreyTest
         Compare("strip 1.1", Strip(1.1))
         Compare("strip 1.3", Strip(1.3))
         Compare("strip 1.5", Strip(1.5))
+        // strokes of small text (3 mm letters): a corner and a T-junction one centre bead wide
+        Compare("thin L 0.55", ThinEll(0.55))
+        Compare("thin T 0.55", ThinTee(0.55))
     end
 
     // ------------------------------------------------------------ comparison
@@ -519,6 +522,39 @@ class CoverageTest is LampreyTest
         c:AddPoint(5.0, 0.9)
         c:AddPoint(5.0, 1.2)
         c:AddPoint(0.0, 1.2)
+        c:closed = true
+        outline:Add(c)
+        return outline
+    end
+
+    // an L of two 4 mm strokes of the given width, meeting in a square outer corner (the corner of a B or an F)
+    private action ThinEll(number width) returns Array<Contour>
+        Array<Contour> outline
+        Contour c
+        c:AddPoint(0.0, 0.0)
+        c:AddPoint(4.0, 0.0)
+        c:AddPoint(4.0, width)
+        c:AddPoint(width, width)
+        c:AddPoint(width, 4.0)
+        c:AddPoint(0.0, 4.0)
+        c:closed = true
+        outline:Add(c)
+        return outline
+    end
+
+    // a T of 4 mm strokes of the given width: a stem meeting the middle of a bar (an F's middle bar on its stem)
+    private action ThinTee(number width) returns Array<Contour>
+        Array<Contour> outline
+        Contour c
+        number half = width / 2.0
+        c:AddPoint(2.0 - half, 0.0)
+        c:AddPoint(2.0 + half, 0.0)
+        c:AddPoint(2.0 + half, 4.0 - width)
+        c:AddPoint(4.0, 4.0 - width)
+        c:AddPoint(4.0, 4.0)
+        c:AddPoint(0.0, 4.0)
+        c:AddPoint(0.0, 4.0 - width)
+        c:AddPoint(2.0 - half, 4.0 - width)
         c:closed = true
         outline:Add(c)
         return outline
