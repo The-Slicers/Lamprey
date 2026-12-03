@@ -64,6 +64,8 @@ class PathGenerator
     // left in the pockets: too small for the fill to cover reliably
     number fillablePieceShare = 4.0
     integer pocketsFilled = 0
+    // of those, the pockets SkinTipPockets found at the narrow tips of solid fill (since the last Generate)
+    integer tipPocketsFilled = 0
     // layer 0's solid fill is printed as continuous zigzags (no loose line
     // ends that can peel off the bed)
     boolean joinFirstLayer = true
@@ -98,6 +100,10 @@ class PathGenerator
     IntegerBuffer adaptiveOutlineStart
     Array<Contour> adaptiveWide
     IntegerBuffer adaptiveWideStart
+    // per plane: the area the adaptive beads cover (adaptiveReached[adaptiveReachedStart[p] ...]), as
+    // AdaptivePockets works it out in pass 1, kept for SkinTipPockets in pass 2. Empty when gapFill is off.
+    Array<Contour> adaptiveReached
+    IntegerBuffer adaptiveReachedStart
     integer adaptiveClamped = 0     // adaptive bead points printed at the widest allowed width instead of wider
     integer adaptiveEndMeetings = 0 // adaptive bead ends that met another bead's end and kept their length
     integer adaptiveSimplified = 0  // adaptive bead points dropped as not changing the path or width
@@ -704,10 +710,13 @@ class PathGenerator
         adaptiveOutlineStart:Empty()
         adaptiveWide:Empty()
         adaptiveWideStart:Empty()
+        adaptiveReached:Empty()
+        adaptiveReachedStart:Empty()
         adaptiveClamped = 0
         adaptiveEndMeetings = 0
         adaptiveSimplified = 0
         pocketsFilled = 0
+        tipPocketsFilled = 0
         walls:Empty()
         skin:Empty()
         infill:Empty()
@@ -733,6 +742,7 @@ class PathGenerator
             uniformStart:Add(uniformOutline:GetSize())
             adaptiveOutlineStart:Add(adaptiveOutline:GetSize())
             adaptiveWideStart:Add(adaptiveWide:GetSize())
+            adaptiveReachedStart:Add(adaptiveReached:GetSize())
             Array<Contour> layer = modelLayers:GetLayer(p)
             if layer:GetSize() > 0
                 // the islands that get uniform walls: all of them, unless adaptive walls are on and pass
@@ -813,6 +823,7 @@ class PathGenerator
         uniformStart:Add(uniformOutline:GetSize())
         adaptiveOutlineStart:Add(adaptiveOutline:GetSize())
         adaptiveWideStart:Add(adaptiveWide:GetSize())
+        adaptiveReachedStart:Add(adaptiveReached:GetSize())
 
         // pass 2: skin and infill (needs the inner areas of neighbours)
         number sparseSpacing = lineWidth
@@ -853,6 +864,11 @@ class PathGenerator
                     Array<Contour> skinArea = FindSkin(p, innerArea)
                     if skinArea:GetSize() > 0
                         Array<Contour> solid = ops:Intersect(fillArea, skinArea, p)
+                        // all of this plane's solid area, and where its lines start in skin and topSurface,
+                        // for SkinTipPockets once the lines are made
+                        Array<Contour> solidAll = solid
+                        integer skinBefore = skin:GetSize()
+                        integer topBefore = topSurface:GetSize()
                         if topSurfaceLayers > 0 or ironing
                             // top surfaces (and their ironing) are made here;
                             // what's left is ordinary skin
@@ -864,6 +880,9 @@ class PathGenerator
                             lineFill:FillJoined(solid, p, lineWidth, minInfillLength, skin)
                         else
                             lineFill:Fill(solid, p, lineWidth, minInfillLength, skin)
+                        end
+                        if gapFill and adaptivePart2:GetSize() > 0
+                            SkinTipPockets(solidAll, adaptivePart2, p, skinBefore, topBefore)
                         end
                         if infillDensity > 0
                             Array<Contour> sparse = ops:Difference(fillArea, skinArea, p)
@@ -885,7 +904,7 @@ class PathGenerator
                 output "adaptive bead points printed at the widest allowed width: " + adaptiveClamped
                 output "adaptive bead ends that met another bead's end (kept full length): " + adaptiveEndMeetings
                 output "adaptive bead points dropped by simplifying: " + adaptiveSimplified
-                output "pockets beside adaptive beads filled: " + pocketsFilled
+                output "pockets beside adaptive beads filled: " + pocketsFilled + " (" + tipPocketsFilled + " at solid-fill tips)"
             end
         end
     end
@@ -2664,6 +2683,7 @@ class PathGenerator
             return now
         end
         Array<Contour> reached = ops:Resolve(1, p)
+        AddAll(adaptiveReached, reached)
         Array<Contour> pockets = ops:Difference(islands, reached, p)
         if pockets:GetSize() = 0
             return now
@@ -2809,6 +2829,126 @@ class PathGenerator
         return true
     end
 
+    // The pockets left at the narrow tips of a plane's solid fill on adaptive islands, found in pass 2 once the
+    // plane's solid lines are made (skin from skinFrom on, topSurface from topFrom on). LineFill drops lines
+    // shorter than minInfillLength, so where the solid area narrows to a point (inside a letter's pointed
+    // stroke) the last line can stop well short of the innermost bead. AdaptivePockets, in pass 1, counts that
+    // tip as the fill's (its fill reach) and leaves it alone, so it stayed an open hole on every top and bottom
+    // layer. Here the tips are the parts of the solid area an opening by minInfillLength / 2 cuts off, and,
+    // within a line width of them, whatever neither the beads nor the lines actually made cover gets a dab, as
+    // AdaptivePockets gives its pockets (same pocketShare and pocketCoreShare). Only near the tips: the small
+    // wedges where the zigzag turns along a straight wall are left to the squish, as before. The pockets are not
+    // added to gapAreas: the plane's fill is already made.
+    private action SkinTipPockets(Array<Contour> solid, Array<Contour> islands, integer p, integer skinFrom, integer topFrom)
+        if solid:GetSize() = 0 or islands:GetSize() = 0
+            return now
+        end
+        // the narrow parts: what an opening (inset, then outset by the same distance) takes away
+        number r = minInfillLength * 0.5
+        Array<Contour> tips = solid
+        Array<Contour> core = offsetter:OffsetRounded(solid, r)
+        if core:GetSize() > 0
+            Array<Contour> opened = offsetter:OffsetRounded(core, -r)
+            if opened:GetSize() > 0
+                tips = ops:Difference(solid, opened, p)
+            end
+        end
+        if tips:GetSize() = 0
+            return now
+        end
+        Array<Contour> tipReach = ExactOutset(tips, lineWidth)
+        if tipReach:GetSize() = 0
+            return now
+        end
+        Array<Contour> unfilled = ops:Intersect(tipReach, islands, p)
+        Array<Contour> beads = PlaneSlice(adaptiveReached, adaptiveReachedStart, p)
+        if unfilled:GetSize() > 0 and beads:GetSize() > 0
+            unfilled = ops:Difference(unfilled, beads, p)
+        end
+        Array<Contour> dabbed = GapContours(p)
+        if unfilled:GetSize() > 0 and dabbed:GetSize() > 0
+            unfilled = ops:Difference(unfilled, dabbed, p)
+        end
+        if unfilled:GetSize() = 0
+            return now
+        end
+        ops:Clear()
+        integer bands = AddLineBands(skin, skinFrom, lineWidth * 0.5)
+        bands = bands + AddLineBands(topSurface, topFrom, lineWidth * 0.5)
+        if bands > 0
+            Array<Contour> covered = ops:Resolve(1, p)
+            if covered:GetSize() > 0
+                unfilled = ops:Difference(unfilled, covered, p)
+            end
+        end
+        if unfilled:GetSize() = 0
+            return now
+        end
+        IntegerBuffer holes
+        HoleFlags(unfilled, holes)
+        number smallest = lineWidth * lineWidth * pocketShare
+        integer i = 0
+        repeat while i < unfilled:GetSize()
+            Contour pocket = unfilled:Get(i)
+            if holes:Get(i) = 0 and pocket:GetSize() >= 3 and pocket:Area() >= smallest
+                if PocketDab(pocket, p)
+                    pocketsFilled = pocketsFilled + 1
+                    tipPocketsFilled = tipPocketsFilled + 1
+                end
+            end
+            i = i + 1
+        end
+    end
+
+    // Adds to ops the footprint of every line in lines from index `from` on: a band r either side of each
+    // segment and a disc of radius r at each point. Returns how many pieces were added.
+    private action AddLineBands(Array<Contour> lines, integer from, number r) returns integer
+        integer added = 0
+        integer c = from
+        repeat while c < lines:GetSize()
+            Contour line = lines:Get(c)
+            integer n = line:GetSize()
+            integer segments = n - 1
+            if line:closed
+                segments = n
+            end
+            integer s = 0
+            repeat while s < segments
+                integer t = (s + 1) mod n
+                number ax = line:xs:Get(s)
+                number ay = line:ys:Get(s)
+                number bx = line:xs:Get(t)
+                number by = line:ys:Get(t)
+                number len = math:SquareRoot((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+                if len > 0.000001
+                    number nx = (ay - by) / len * r
+                    number ny = (bx - ax) / len * r
+                    bandX:Empty()
+                    bandY:Empty()
+                    bandX:Add(ax + nx)
+                    bandY:Add(ay + ny)
+                    bandX:Add(bx + nx)
+                    bandY:Add(by + ny)
+                    bandX:Add(bx - nx)
+                    bandY:Add(by - ny)
+                    bandX:Add(ax - nx)
+                    bandY:Add(ay - ny)
+                    AddCounterClockwise(bandX, bandY)
+                    added = added + 1
+                end
+                s = s + 1
+            end
+            integer v = 0
+            repeat while v < n
+                AddDisc(line:xs:Get(v), line:ys:Get(v), r)
+                added = added + 1
+                v = v + 1
+            end
+            c = c + 1
+        end
+        return added
+    end
+
     // distance from (x, y) to the nearest edge of con (mm)
     private action EdgeDistance(Contour con, number x, number y) returns number
         number best = -1.0
@@ -2832,6 +2972,11 @@ class PathGenerator
     // how many pockets beside adaptive beads were filled (since the last Generate)
     action GetAdaptivePocketCount returns integer
         return pocketsFilled
+    end
+
+    // how many of those were at the narrow tips of solid fill (SkinTipPockets, since the last Generate)
+    action GetAdaptiveTipPocketCount returns integer
+        return tipPocketsFilled
     end
 
     // list[start[p] ... start[p + 1]]

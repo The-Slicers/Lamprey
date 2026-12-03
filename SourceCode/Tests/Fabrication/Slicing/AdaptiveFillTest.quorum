@@ -15,6 +15,9 @@ Each fill vertex is checked only against the walls on its own plane.
 class AdaptiveFillTest is LampreyTest
     Math math
     integer planeCount = 10
+    // set by SkinDepth: which skin point was closest to the outline, and how many dabs it skipped, for the
+    // failure message
+    text depthDetail = ""
 
     on create
         SetName("AdaptiveFill")
@@ -27,6 +30,7 @@ class AdaptiveFillTest is LampreyTest
         TestFillDepthFollowsAdaptiveOverlap()
         TestBarPrintsOnEveryPlane()
         TestEllPrintsOnEveryPlane()
+        TestTipDabsStayInside()
     end
 
     // Ten identical 10 mm squares, one per plane.
@@ -174,7 +178,9 @@ class AdaptiveFillTest is LampreyTest
     end
 
     // How close the bottom plane's solid fill comes to the square's sides: the smallest distance from a skin vertex
-    // on plane 0 to the outline (line ends, and the joins between them, lie on the fill area's edge).
+    // on plane 0 to the outline (line ends, and the joins between them, lie on the fill area's edge). Short lines
+    // marked keepShort are left out: they are dabs filling pockets (such as the corner a 45 degree fill line cuts
+    // off, see SkinTipPockets), not fill lines, and sit nearer the walls on purpose.
     private action SkinDepth(boolean adaptive) returns number
         PathGenerator paths
         paths:SetAdaptive(adaptive)
@@ -188,11 +194,16 @@ class AdaptiveFillTest is LampreyTest
             return -1.0
         end
         number depth = 100.0
+        integer skipped = 0
+        depthDetail = "no fill line on plane 0"
         Array<Contour> skin = paths:GetSkin()
         integer i = 0
         repeat while i < skin:GetSize()
             Contour line = skin:Get(i)
-            if line:planeIndex = 0
+            if line:planeIndex = 0 and line:keepShort
+                skipped = skipped + 1
+            end
+            if line:planeIndex = 0 and not line:keepShort
                 integer k = 0
                 repeat while k < line:GetSize()
                     number x = line:xs:Get(k)
@@ -209,12 +220,14 @@ class AdaptiveFillTest is LampreyTest
                     end
                     if d < depth
                         depth = d
+                        depthDetail = "closest: point " + k + " of skin line " + i + " (" + line:GetSize() + " points) at (" + x + ", " + y + ")"
                     end
                     k = k + 1
                 end
             end
             i = i + 1
         end
+        depthDetail = depthDetail + "; " + skipped + " keepShort dabs on plane 0 skipped"
         return depth
     end
 
@@ -224,12 +237,14 @@ class AdaptiveFillTest is LampreyTest
     action TestFillDepthFollowsAdaptiveOverlap()
         Case("fill depth follows adaptive overlap")
         number adaptiveDepth = SkinDepth(true)
+        text adaptiveDetail = depthDetail
         number uniformDepth = SkinDepth(false)
+        text uniformDetail = depthDetail
         ExpectTrue(adaptiveDepth >= 0.0, "the squares get adaptive walls on every plane")
         ExpectTrue(math:AbsoluteValue(adaptiveDepth - 0.94) < 0.005,
-              "adaptive fill starts 2.35 widths in (adaptiveFillOverlap 0.15), was " + adaptiveDepth)
+              "adaptive fill lines start 2.35 widths in (adaptiveFillOverlap 0.15), was " + adaptiveDepth + "; " + adaptiveDetail)
         ExpectTrue(math:AbsoluteValue(uniformDepth - 0.9) < 0.005,
-              "uniform fill starts 2.25 widths in (infillOverlap 0.25), was " + uniformDepth)
+              "uniform fill lines start 2.25 widths in (infillOverlap 0.25), was " + uniformDepth + "; " + uniformDetail)
     end
 
     // Ten identical bars, one per plane.
@@ -297,5 +312,59 @@ class AdaptiveFillTest is LampreyTest
         integer printed = paths:GetWalls():GetSize() + paths:GetSkin():GetSize()
         ExpectTrue(printed > 0, "the L prints walls or fill on its planes")
 //        output "L fallbacks " + paths:GetAdaptiveFallbackCount() + " of " + planeCount
+    end
+
+    // Ten equilateral triangles (6.93 mm sides, 60 degree corners), one per plane, like the pointed tips of a
+    // letter's strokes. The solid fill inside the walls narrows to a point in each corner, where
+    // SkinTipPockets looks.
+    private action StackSpikes returns Array<Contour>
+        Array<Contour> outline
+        integer p = 0
+        repeat while p < planeCount
+            Contour c
+            c:AddPoint(0.0, 0.0)
+            c:AddPoint(6.93, 0.0)
+            c:AddPoint(3.465, 6.0)
+            c:closed = true
+            c:planeIndex = p
+            outline:Add(c)
+            p = p + 1
+        end
+        return outline
+    end
+
+    // Every short dab (pocket fill, tip fill) lies inside the triangle on its plane: the tip pass must not put
+    // plastic outside the part. The number of tip pockets is reported, not asserted: it depends on where the
+    // hatch lines happen to fall.
+    action TestTipDabsStayInside()
+        Case("tip dabs stay inside")
+        PathGenerator paths
+        paths:SetAdaptive(true)
+        paths:SetLineWidth(0.4)
+        paths:SetWallCount(3)
+        paths:SetInfillDensity(0.15)
+        paths:SetTopLayers(3)
+        paths:SetBottomLayers(3)
+        Array<Contour> spikes = StackSpikes()
+        paths:Generate(spikes, planeCount)
+        Contour triangle = spikes:Get(0)
+        Array<Contour> skin = paths:GetSkin()
+        integer outside = 0
+        integer i = 0
+        repeat while i < skin:GetSize()
+            Contour line = skin:Get(i)
+            if line:keepShort
+                integer k = 0
+                repeat while k < line:GetSize()
+                    if not triangle:ContainsPoint(line:xs:Get(k), line:ys:Get(k))
+                        outside = outside + 1
+                    end
+                    k = k + 1
+                end
+            end
+            i = i + 1
+        end
+        ExpectInteger(outside, 0, "no dab point outside the triangle")
+        Note("tip pockets filled on the triangle stack: " + paths:GetAdaptiveTipPocketCount() + " of " + paths:GetAdaptivePocketCount() + " pockets")
     end
 end
